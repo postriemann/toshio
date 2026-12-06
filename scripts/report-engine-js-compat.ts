@@ -38,6 +38,9 @@ async function run() {
 
   for (const lang of Object.keys(bundledLanguages)) {
     const sample = (await fs
+      .readFile(new URL(`../tm-grammars-themes/samples/${lang}.sample`, import.meta.url), 'utf-8')
+      .catch(() => ''))
+    || (await fs
       .readFile(`../tm-grammars-themes/samples/${lang}.sample`, 'utf-8')
       .catch(() => ''))
     || (await fs
@@ -282,10 +285,10 @@ async function run() {
     },
   )
 
-  await fs.writeFile(
-    new URL('../docs/references/engine-js-compat.md', import.meta.url),
-    markdown,
-  )
+  // The documentation site isn't part of this repository
+  const docs = new URL('../docs/references/', import.meta.url)
+  if (await fs.stat(docs).then(() => true, () => false))
+    await fs.writeFile(new URL('engine-js-compat.md', docs), markdown)
 }
 
 function serializeTokens(shiki: HighlighterGeneric<BundledLanguage, BundledTheme>, sample: string, lang: string) {

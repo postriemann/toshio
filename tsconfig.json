@@ -23,6 +23,7 @@
       "@shikijs/engine-javascript": ["./packages/engine-javascript/src/index.ts"],
       "@shikijs/engine-oniguruma/wasm-inline": ["./packages/engine-oniguruma/src/wasm-inline.ts"],
       "@shikijs/engine-oniguruma": ["./packages/engine-oniguruma/src/index.ts"],
+      "@shikijs/engine-native/browser": ["./packages/engine-native/src/browser.ts"],
       "@shikijs/engine-native": ["./packages/engine-native/src/index.ts"],
       "@shikijs/stream/vue": ["./packages/stream/src/vue/index.ts"],
       "@shikijs/stream/react": ["./packages/stream/src/react/index.ts"],
@@ -43,7 +44,12 @@
       "shiki/themes": ["./packages/shiki/src/themes.ts"],
       "shiki/bundle/web": ["./packages/shiki/src/bundle-web.ts"],
       "shiki/bundle/full": ["./packages/shiki/src/bundle-full.ts"],
-      "shiki": ["./packages/shiki/src/index.ts"]
+      "shiki/types": ["./packages/shiki/src/types.ts"],
+      "shiki/textmate": ["./packages/shiki/src/textmate.ts"],
+      "shiki/engine/javascript": ["./packages/shiki/src/engine-javascript.ts"],
+      "shiki/engine/oniguruma": ["./packages/shiki/src/engine-oniguruma.ts"],
+      "shiki": ["./packages/shiki/src/index.ts"],
+      "toshio/wasm": ["./packages/toshio/src/wasm.ts"]
     },
     "resolveJsonModule": true,
     "types": ["vite/client", "node"],

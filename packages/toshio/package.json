@@ -1,0 +1,83 @@
+{
+  "name": "toshio",
+  "type": "module",
+  "version": "0.1.0",
+  "description": "Shiki, with its tokenizer rewritten in Rust",
+  "author": "Edward Schauman-Haigh (https://github.com/postriemann)",
+  "license": "MIT",
+  "homepage": "https://github.com/postriemann/toshio#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/postriemann/toshio.git",
+    "directory": "packages/toshio"
+  },
+  "bugs": "https://github.com/postriemann/toshio/issues",
+  "keywords": [
+    "shiki",
+    "syntax-highlighter",
+    "textmate",
+    "rust"
+  ],
+  "sideEffects": false,
+  "exports": {
+    ".": "./dist/index.mjs",
+    "./core": {
+      "unwasm": "./dist/core-unwasm.mjs",
+      "default": "./dist/core.mjs"
+    },
+    "./wasm": {
+      "unwasm": "./dist/onig.wasm",
+      "default": "./dist/wasm.mjs"
+    },
+    "./langs": "./dist/langs.mjs",
+    "./themes": "./dist/themes.mjs",
+    "./types": "./dist/types.mjs",
+    "./engine/javascript": "./dist/engine-javascript.mjs",
+    "./engine/oniguruma": "./dist/engine-oniguruma.mjs",
+    "./engine/native": {
+      "browser": "./dist/engine-native-browser.mjs",
+      "default": "./dist/engine-native.mjs"
+    },
+    "./textmate": "./dist/textmate.mjs",
+    "./bundle/full": "./dist/bundle-full.mjs",
+    "./bundle/web": "./dist/bundle-web.mjs",
+    "./onig.wasm": "./dist/onig.wasm",
+    "./dist/*": "./dist/*",
+    "./package.json": "./package.json",
+    "./*": "./dist/*"
+  },
+  "main": "./dist/index.mjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.mts",
+  "files": [
+    "NOTICE",
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsdown"
+  },
+  "dependencies": {
+    "@shikijs/engine-javascript": "workspace:*",
+    "@shikijs/engine-oniguruma": "workspace:*",
+    "@shikijs/langs": "workspace:*",
+    "@shikijs/themes": "workspace:*",
+    "@shikijs/types": "workspace:*",
+    "@shikijs/vscode-textmate": "catalog:prod",
+    "@types/hast": "catalog:types",
+    "hast-util-to-html": "catalog:inlined"
+  },
+  "devDependencies": {
+    "@shikijs/core": "workspace:*",
+    "@shikijs/engine-native": "workspace:*",
+    "@shikijs/primitive": "workspace:*",
+    "shiki": "workspace:*",
+    "vscode-oniguruma": "catalog:inlined"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  }
+}

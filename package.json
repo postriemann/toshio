@@ -8,8 +8,6 @@
   },
   "scripts": {
     "lint": "eslint . --cache",
-    "release": "bumpp",
-    "publish:ci": "pnpm -r publish --access public --no-git-checks",
     "test": "FORCE_COLOR=3 && vitest",
     "typecheck": "vue-tsc --noEmit",
     "build": "turbo run build",
@@ -53,7 +51,6 @@
     "ansi-sequence-parser": "catalog:inlined",
     "ansis": "catalog:prod",
     "baseline-browser-mapping": "catalog:bundling",
-    "bumpp": "catalog:cli",
     "diff-match-patch-es": "catalog:integrations",
     "esbuild": "catalog:bundling",
     "eslint": "catalog:cli",

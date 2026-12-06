@@ -4,3 +4,6 @@
   LONG_LINE: number
   NativeGrammar: function
   NativeSyncRegistry: function
+./browser:
+  createNativeEngine: function
+  isNativeEngineAvailable: function

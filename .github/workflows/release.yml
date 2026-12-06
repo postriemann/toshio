@@ -1,0 +1,172 @@
+name: Release
+
+# Run by hand from the Actions tab, on main. It releases the version in packages/toshio/package.json,
+# so bump that first. See RELEASING.md for the whole process.
+on:
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Go through the motions without staging on npm or creating the GitHub release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  prepare:
+    name: Check it's main and a new version
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - name: Check this is main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Releases run from main, not $GITHUB_REF_NAME"
+          exit 1
+
+      - uses: actions/checkout@v7
+
+      - name: Check the version hasn't been released
+        id: version
+        run: |
+          tag="v$(jq -r .version packages/toshio/package.json)"
+          if git ls-remote --exit-code --tags origin "$tag" >/dev/null; then
+            echo "::error::$tag has already been released. Bump the version in packages/toshio/package.json first"
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+  check:
+    name: Check
+    needs: prepare
+    uses: ./.github/workflows/ci.yml
+
+  # Each platform's addon, built on that platform with the runner's own toolchain rather than the
+  # flake's, so that it links against the system's libraries and not ones in /nix/store
+  addon:
+    name: Build the addon on ${{ matrix.name }}
+    needs: prepare
+    strategy:
+      matrix:
+        include:
+          - name: macOS arm64
+            runner: macos-15
+          - name: macOS x64
+            runner: macos-15-intel
+          # The oldest glibc a runner has: the addon needs 2.35 or later
+          - name: Linux x64
+            runner: ubuntu-22.04
+          - name: Linux arm64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # The version in the flake
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+
+      - name: Build
+        run: node packages/engine-native/scripts/build-native.mjs
+
+      - name: Check it loads and links only system libraries
+        run: |
+          addon="packages/engine-native/native/toshio.$(node -p 'process.platform + "-" + process.arch').node"
+          # shellcheck disable=SC2016 # JavaScript, not shell
+          node -e '
+            const { NativeScanner, NativeString } = require(process.argv[1])
+            const match = new NativeScanner(["b+"]).findNextMatch(new NativeString("abbc"), 0, 0)
+            if (match?.captureIndices[0].start !== 1 || match.captureIndices[0].end !== 3)
+              throw new Error(`Unexpected match: ${JSON.stringify(match)}`)
+          ' "./$addon"
+          if [ "$RUNNER_OS" = macOS ]; then
+            otool -L "$addon" | tee libraries.txt
+          else
+            ldd "$addon" | tee libraries.txt
+            echo "Needs glibc $(objdump -T "$addon" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)"
+          fi
+          if grep -q /nix/store libraries.txt; then
+            echo "::error::The addon links against libraries in /nix/store"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: addon-${{ runner.os }}-${{ runner.arch }}
+          path: packages/engine-native/native/*.node
+          if-no-files-found: error
+
+  release:
+    name: Stage on npm and create the GitHub release
+    needs: [prepare, check, addon]
+    runs-on: ubuntu-latest
+    permissions:
+      # To create the tag and the GitHub release
+      contents: write
+      # For npm trusted publishing, once it's set up
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: DeterminateSystems/determinate-nix-action@v3
+
+      - name: Install dependencies
+        run: nix develop --command pnpm install --frozen-lockfile
+
+      # The addons come from the addon jobs
+      - name: Build
+        env:
+          TOSHIO_SKIP_NATIVE: '1'
+        run: nix develop --command pnpm turbo run build --filter toshio
+
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: addon-*
+          path: addons
+          merge-multiple: true
+
+      - name: Pack
+        run: nix develop --command node scripts/pack-release.mjs addons "$RUNNER_TEMP/release"
+
+      - name: Install and check
+        run: nix develop --command node scripts/smoke-test-release.mjs "$RUNNER_TEMP/release"
+
+      # Staging uploads each version without making it public. It goes live once a maintainer approves
+      # it on npmjs.com, with 2FA. Trusted publishing authenticates this once it's set up; until then
+      # (the first release) the NPM_TOKEN secret does, and it should be a token that can't bypass 2FA.
+      # The platforms' packages go first, as toshio installs them.
+      - name: Stage on npm
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          if [ -n "$NPM_TOKEN" ]; then
+            echo "//registry.npmjs.org/:_authToken=${NPM_TOKEN}" > "$HOME/.npmrc"
+          fi
+          version="$(jq -r .version packages/toshio/package.json)"
+          for name in toshio-darwin-arm64 toshio-darwin-x64 toshio-linux-x64-gnu toshio-linux-arm64-gnu toshio; do
+            tarball="$RUNNER_TEMP/release/$name-$version.tgz"
+            if [ "$DRY_RUN" = true ]; then
+              nix develop --command npm stage publish --dry-run "$tarball"
+            else
+              nix develop --command npm stage publish "$tarball"
+            fi
+          done
+
+      - name: Create the GitHub release
+        if: ${{ !inputs.dry-run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes

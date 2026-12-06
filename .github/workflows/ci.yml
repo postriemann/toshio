@@ -1,0 +1,127 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  # The release workflow runs these checks before anything is published
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  # The samples of shikijs/textmate-grammars-themes, for the compatibility tests and the benches
+  SAMPLES_REF: 8f1828ebccc57930cf0adde9b35ae929584fe191
+
+jobs:
+  check:
+    name: Lint, typecheck, test, build & bench
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Toolchain (Rust, Node, pnpm) comes from the flake's dev shell, so CI runs the exact
+      # versions pinned in flake.lock.
+      - uses: DeterminateSystems/determinate-nix-action@v3
+
+      - name: Check flake
+        run: nix flake check
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('crates/**') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+            cargo-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: nix develop --command pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: nix develop --command pnpm lint
+
+      - name: Check Rust formatting
+        run: nix develop --command cargo fmt --all --check
+
+      - name: Lint Rust
+        run: nix develop --command cargo clippy --workspace --all-targets -- -D warnings
+
+      # Every package, including the native addon
+      - name: Build
+        run: nix develop --command pnpm build
+
+      # Some packages' types come from others' builds
+      - name: Typecheck
+        run: nix develop --command pnpm typecheck
+
+      - name: Test Rust
+        run: nix develop --command cargo test -p toshio-core
+
+      - name: Get the samples
+        run: |
+          git init -q tm-grammars-themes
+          git -C tm-grammars-themes fetch -q --depth 1 https://github.com/shikijs/textmate-grammars-themes "$SAMPLES_REF"
+          git -C tm-grammars-themes checkout -q FETCH_HEAD
+
+      # Shiki's tests with the native engine as the default, and every bundled language
+      # against the WebAssembly engine
+      - name: Test
+        run: nix develop --command pnpm vitest run
+
+      # The DFA supersets never rule out a match, for every pattern of every grammar
+      - name: Check supersets
+        run: nix develop --command cargo run --release -p toshio-core --example check_superset
+
+      # The packages a release publishes, installed into a new project
+      - name: Pack and install
+        run: |
+          nix develop --command node scripts/pack-release.mjs packages/engine-native/native "$RUNNER_TEMP/release" --allow-missing
+          nix develop --command node scripts/smoke-test-release.mjs "$RUNNER_TEMP/release"
+
+      # The engines bench runs the languages this report finds supported
+      - name: Benchmark
+        run: |
+          nix develop --command pnpm report-engine-js
+          nix develop --command pnpm --silent bench
+
+  macos:
+    name: Test on macOS
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: DeterminateSystems/determinate-nix-action@v3
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-${{ hashFiles('crates/**') }}
+          restore-keys: |
+            cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}-
+            cargo-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: nix develop --command pnpm install --frozen-lockfile
+
+      - name: Build
+        run: nix develop --command pnpm build
+
+      - name: Test Rust
+        run: nix develop --command cargo test -p toshio-core
+
+      - name: Get the samples
+        run: |
+          git init -q tm-grammars-themes
+          git -C tm-grammars-themes fetch -q --depth 1 https://github.com/shikijs/textmate-grammars-themes "$SAMPLES_REF"
+          git -C tm-grammars-themes checkout -q FETCH_HEAD
+
+      - name: Test
+        run: nix develop --command pnpm vitest run

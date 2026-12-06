@@ -79,22 +79,50 @@ let binding: NativeBinding | null | undefined
 let loadError: unknown
 
 /**
+ * Where the addon for this platform can be: built in this repository, or prebuilt
+ * in a package of its own (`toshio-darwin-arm64`, `toshio-linux-x64-gnu`, ...).
+ */
+function candidates(): string[] {
+  const target = `${process.platform}-${process.arch}`
+  const libc = process.platform === 'linux'
+    ? libcSuffix()
+    : ''
+  return [
+    `../native/toshio.${target}.node`,
+    `toshio-${target}${libc}`,
+  ]
+}
+
+/** Prebuilt Linux binaries are for glibc */
+function libcSuffix(): string {
+  const report = process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined
+  return report?.header?.glibcVersionRuntime ? '-gnu' : '-musl'
+}
+
+/**
  * Load the native addon built for this platform, or `null` when there is none.
  */
 export function loadBinding(): NativeBinding | null {
   if (binding !== undefined)
     return binding
-  try {
-    const require = createRequire(import.meta.url)
-    binding = require(`../native/toshio.${process.platform}-${process.arch}.node`) as NativeBinding
+  const require = createRequire(import.meta.url)
+  binding = null
+  for (const candidate of candidates()) {
+    try {
+      binding = require(candidate) as NativeBinding
+      break
+    }
+    catch (e) {
+      // An addon that is there but fails to load is the error to report
+      if (loadError === undefined || (loadError as NodeJS.ErrnoException).code === 'MODULE_NOT_FOUND')
+        loadError = e
+    }
+  }
+  if (binding) {
     // vscode-textmate's `StateStack.clone()`; native states are immutable
     binding.NativeStateStack.prototype.clone = function (this: NativeStateStack) {
       return this
     }
-  }
-  catch (e) {
-    loadError = e
-    binding = null
   }
   return binding
 }

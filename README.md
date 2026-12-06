@@ -2,31 +2,42 @@
 
 [Shiki](https://github.com/shikijs/shiki), with its tokenizer rewritten in Rust.
 
-Same packages, same API, same output: toshio is Shiki v4.6.0 where grammars are compiled
-and run natively. In Node.js, `shiki` uses the native engine by default and highlights the
-same code several times faster; elsewhere it falls back to Shiki's WebAssembly engine.
+Same API, same output: toshio is Shiki v4.6.0 where grammars are compiled and run natively.
+In Node.js it uses the native engine by default and highlights the same code several times
+faster; elsewhere it falls back to Shiki's WebAssembly engine.
+
+```sh
+npm install toshio
+```
+
+Replace `shiki` with `toshio` in imports:
 
 ```ts
-import { codeToHtml } from 'shiki'
+import { codeToHtml } from 'toshio'
 
 // Native in Node.js, WebAssembly in browsers
 const html = await codeToHtml('const a = 1', { lang: 'ts', theme: 'vitesse-dark' })
 ```
 
-The engine can also be passed explicitly, like Shiki's other engines:
+Every entry of `shiki` is there (`toshio/core`, `toshio/wasm`, `toshio/bundle/web`, ...), and
+the engine can also be passed explicitly, like Shiki's other engines:
 
 ```ts
-import { createNativeEngine } from '@shikijs/engine-native'
-import { createHighlighterCore } from 'shiki/core'
+import { createHighlighterCore } from 'toshio/core'
+import { createNativeEngine } from 'toshio/engine/native'
 
 const highlighter = await createHighlighterCore({
   engine: createNativeEngine(),
-  langs: [import('@shikijs/langs/ts')],
-  themes: [import('@shikijs/themes/vitesse-dark')],
+  langs: [import('toshio/langs/typescript.mjs')],
+  themes: [import('toshio/themes/vitesse-dark.mjs')],
 })
 ```
 
-Set `SHIKI_NATIVE=0` to make `shiki` use WebAssembly in Node.js too.
+Set `SHIKI_NATIVE=0` to use WebAssembly in Node.js too.
+
+The native addon comes prebuilt for macOS (arm64 and x64) and Linux with glibc 2.35 or later
+(x64 and arm64), in a package per platform that npm installs with `toshio`, like esbuild's.
+On other platforms `toshio` uses WebAssembly.
 
 ## Results
 
@@ -112,6 +123,10 @@ lines natively too ([`html.rs`](crates/toshio-core/src/html.rs)), into the same 
 
 ## Development
 
+This is Shiki's monorepo, with the Rust core in [`crates`](crates), the binding in
+[`packages/engine-native`](packages/engine-native), and the published package in
+[`packages/toshio`](packages/toshio), which bundles Shiki's packages that toshio changes.
+
 Requires Rust, Node.js 24 and pnpm. The Nix flake has them all: `nix develop`.
 
 ```sh
@@ -123,16 +138,20 @@ cargo test -p toshio-core
 ```
 
 The compatibility test and the engines bench read samples from
-[textmate-grammars-themes](https://github.com/shikijs/textmate-grammars-themes):
+[textmate-grammars-themes](https://github.com/shikijs/textmate-grammars-themes) (CI pins
+the commit, `SAMPLES_REF` in [`ci.yml`](.github/workflows/ci.yml)):
 
 ```sh
 git clone https://github.com/shikijs/textmate-grammars-themes tm-grammars-themes
-(cd scripts && npx tsx report-engine-js-compat.ts)   # language list for the engines bench
+pnpm report-engine-js   # language list for the engines bench
 pnpm bench
 ```
 
 To see the result tables, run vitest with the default reporter:
 `npx vitest bench bench/themes --reporter=default`.
+
+CI ([`ci.yml`](.github/workflows/ci.yml)) runs all of this on Linux, and the tests on macOS.
+[RELEASING.md](RELEASING.md) has how releases go out.
 
 Tools for working on the core:
 

@@ -8,6 +8,12 @@ import { fileURLToPath } from 'node:url'
 const root = fileURLToPath(new URL('../../..', import.meta.url))
 const profile = process.env.TOSHIO_PROFILE || 'release'
 
+// Releases build the addon for each platform separately
+if (process.env.TOSHIO_SKIP_NATIVE) {
+  console.log('Skipped building the native addon (TOSHIO_SKIP_NATIVE)')
+  process.exit(0)
+}
+
 execFileSync('cargo', [
   'build',
   '-p',

@@ -246,9 +246,6 @@ catalogs:
     '@antfu/ni':
       specifier: ^30.6.0
       version: 30.6.0
-    bumpp:
-      specifier: ^12.3.0
-      version: 12.3.0
     eslint:
       specifier: ^10.14.0
       version: 10.14.0
@@ -583,9 +580,6 @@ importers:
       baseline-browser-mapping:
         specifier: catalog:bundling
         version: 2.11.34
-      bumpp:
-        specifier: catalog:cli
-        version: 12.3.0
       diff-match-patch-es:
         specifier: catalog:integrations
         version: 2.0.1
@@ -1224,6 +1218,49 @@ importers:
       tm-themes:
         specifier: catalog:inlined
         version: 1.12.12
+
+  packages/toshio:
+    dependencies:
+      '@shikijs/engine-javascript':
+        specifier: workspace:*
+        version: link:../engine-javascript
+      '@shikijs/engine-oniguruma':
+        specifier: workspace:*
+        version: link:../engine-oniguruma
+      '@shikijs/langs':
+        specifier: workspace:*
+        version: link:../langs
+      '@shikijs/themes':
+        specifier: workspace:*
+        version: link:../themes
+      '@shikijs/types':
+        specifier: workspace:*
+        version: link:../types
+      '@shikijs/vscode-textmate':
+        specifier: catalog:prod
+        version: 10.1.0
+      '@types/hast':
+        specifier: catalog:types
+        version: 3.0.5
+      hast-util-to-html:
+        specifier: catalog:inlined
+        version: 9.0.6
+    devDependencies:
+      '@shikijs/core':
+        specifier: workspace:*
+        version: link:../core
+      '@shikijs/engine-native':
+        specifier: workspace:*
+        version: link:../engine-native
+      '@shikijs/primitive':
+        specifier: workspace:*
+        version: link:../primitive
+      shiki:
+        specifier: workspace:*
+        version: link:../shiki
+      vscode-oniguruma:
+        specifier: catalog:inlined
+        version: 1.7.0
 
   packages/transformers:
     dependencies:
@@ -3841,9 +3878,6 @@ packages:
   argparse@3.0.4:
     resolution: {integrity: sha512-fwWK3Zq22l4XJJjx5mcBHGikIk+hJqO+32dPm0Jur7+rtG5x1scOjSfdT9ZKeWHPpsya/l0HHK4tDImBkTrtvA==}
 
-  args-tokenizer@0.3.0:
-    resolution: {integrity: sha512-xXAd7G2Mll5W8uo37GETpQ2VrE84M181Z7ugHFGQnJZ50M2mbOv0osSZ9VsSgPfJQ+LVG0prSi0th+ELMsno7Q==}
-
   aria-query@5.3.1:
     resolution: {integrity: sha512-Z/ZeOgVl7bcSYZ/u/rh0fOpvEpq//LZmdbkXyc7syVzjPAhfOa9ebsdTSjEBDU4vs5nC98Kfduj1uFo0qyET3g==}
     engines: {node: '>= 0.4'}
@@ -3957,11 +3991,6 @@ packages:
   builtin-modules@5.2.0:
     resolution: {integrity: sha512-02yxLeyxF4dNl6SlY6/5HfRSrSdZ/sCPoxy2kZNP5dZZX8LSAD9aE2gtJIUgWrsQTiMPl3mxESyrobSwvRGisQ==}
     engines: {node: '>=18.20'}
-
-  bumpp@12.3.0:
-    resolution: {integrity: sha512-YgW09sgbIGQmAD/Jk7FEGP0tm0PeDz+Zgk+IAk+MOHhb/98pj/l3CgkxSjd7C1O99JPxTNwS+bPOTNaHuNh6lQ==}
-    engines: {node: ^22.18.0 || ^24.11.0 || >=26.0.0}
-    hasBin: true
 
   cac@7.1.0:
     resolution: {integrity: sha512-LMDU/U2yA4IPIY8KT0NsNPWEYZvAMkbgyspxJ6btJaYV+WMDOHAZCmB0lsTObiHaRS1V/ztKAl7+TSkTqXyeoA==}
@@ -5103,9 +5132,6 @@ packages:
   jsonc-eslint-parser@3.3.0:
     resolution: {integrity: sha512-hYTGkHGNRZnXOFZ1urhINADoqDrGfpy53cjw+dxk84QE0pUDujQzeUeamNs6Mz44/TKD49z2x6/GVSu4ZrtA+Q==}
     engines: {node: ^20.19.0 || ^22.13.0 || >=24}
-
-  jsonc-parser@3.3.1:
-    resolution: {integrity: sha512-HUgH65KyejrUFPvHFPbqOY0rsFip3Bo5wb4ngvdi1EpCYWUQDC5V+Y7mZws+DLkr4M//zQJoanu1SP+87Dv1oQ==}
 
   jsonfile@4.0.0:
     resolution: {integrity: sha512-m6F1R3z8jjlf2imQHS2Qez5sjKWQzbuuhuJ/FKYFRZvPE3PuHcSMVZzfsLhGVOkfd20obL5SWEBew5ShlquNxg==}
@@ -9034,8 +9060,6 @@ snapshots:
 
   argparse@3.0.4: {}
 
-  args-tokenizer@0.3.0: {}
-
   aria-query@5.3.1: {}
 
   array-union@2.1.0: {}
@@ -9145,18 +9169,6 @@ snapshots:
       '@types/node': 26.6.3
 
   builtin-modules@5.2.0: {}
-
-  bumpp@12.3.0:
-    dependencies:
-      args-tokenizer: 0.3.0
-      cac: 7.1.0
-      jsonc-parser: 3.3.1
-      package-manager-detector: 1.8.0
-      tinyexec: 1.3.1
-      tinyglobby: 0.2.17
-      unconfig: 7.5.0
-      verkit: 0.4.0
-      yaml: 2.9.1
 
   cac@7.1.0: {}
 
@@ -10415,8 +10427,6 @@ snapshots:
       acorn: 8.18.0
       eslint-visitor-keys: 5.0.1
       verkit: 0.3.2
-
-  jsonc-parser@3.3.1: {}
 
   jsonfile@4.0.0:
     optionalDependencies:

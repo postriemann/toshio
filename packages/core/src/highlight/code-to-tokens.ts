@@ -1,4 +1,4 @@
-import type { CodeOptionsMultipleThemes, CodeToTokensOptions, GrammarState, ShikiPrimitive, StringLiteralUnion, ThemedToken, ThemeRegistrationAny, TokensResult } from '@shikijs/types'
+import type { CodeOptionsMultipleThemes, CodeToTokensOptions, GrammarState, ShikiPrimitive, StringLiteralUnion, ThemedToken, ThemeRegistrationAny, TokenizeWithThemeOptions, TokensResult } from '@shikijs/types'
 import { codeToTokensWithThemes, getLastGrammarStateFromMap, setLastGrammarStateToMap } from '@shikijs/primitive'
 import { ShikiError } from '@shikijs/types'
 import { applyColorReplacements, flatTokenVariants, resolveColorReplacements } from '../utils'
@@ -109,7 +109,7 @@ export function themesInOrder(options: CodeOptionsMultipleThemes): Array<{ color
  * Colors and name of the root element for `themes`.
  */
 export function themesRoot(
-  options: CodeOptionsMultipleThemes,
+  options: CodeOptionsMultipleThemes & TokenizeWithThemeOptions,
   themes: Array<{ color: string, theme: ThemeRegistrationAny | StringLiteralUnion<string> }>,
   themeRegs: ThemeRegistrationAny[],
 ): { fg: string, bg: string, themeName: string, rootStyle: string | undefined } {

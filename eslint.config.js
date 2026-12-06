@@ -35,6 +35,7 @@ export default antfu(
       'packages/shiki/src/langs-bundle-full.ts',
       'packages/shiki/src/langs-bundle-web.ts',
       'packages/shiki/src/themes.ts',
+      'packages/vitepress-twoslash/style.css',
     ],
   },
   {
