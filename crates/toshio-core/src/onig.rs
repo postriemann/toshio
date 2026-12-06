@@ -12,6 +12,12 @@ use std::sync::{Mutex, Once};
 
 use rustc_hash::FxHashMap;
 
+use crate::prefilter::{required_bytes, ByteIndex, Required};
+use crate::superset::superset;
+use regex_automata::meta;
+use regex_automata::util::syntax;
+use regex_automata::Input;
+
 mod ffi {
   use std::ffi::{c_int, c_uchar, c_uint, c_void};
 
@@ -106,6 +112,10 @@ fn initialize() {
 pub struct OnigStr<'a> {
   pub id: u64,
   pub bytes: &'a [u8],
+  /// All bytes are ASCII; lets case-insensitive rewritten patterns be used
+  pub ascii: bool,
+  /// Where bytes occur, to skip searches that can't match (see `prefilter`)
+  pub index: Option<&'a ByteIndex>,
 }
 
 thread_local! {
@@ -119,7 +129,53 @@ impl<'a> OnigStr<'a> {
       n.set(id + 1);
       id
     });
-    OnigStr { id, bytes }
+    OnigStr {
+      id,
+      bytes,
+      ascii: bytes.is_ascii(),
+      index: None,
+    }
+  }
+
+  pub fn with_index(bytes: &'a [u8], index: &'a ByteIndex) -> Self {
+    OnigStr {
+      index: Some(index),
+      ..OnigStr::new(bytes)
+    }
+  }
+}
+
+enum Superset {
+  Unbuilt(Rc<[u8]>),
+  Built(Box<meta::Regex>, Box<meta::Cache>),
+  Unavailable,
+}
+
+/// Automata bigger than this aren't worth their cost
+const SUPERSET_NFA_LIMIT: usize = 4 << 20;
+const SUPERSET_CACHE_CAPACITY: usize = 256 << 10;
+
+impl Superset {
+  fn build(pattern: &[u8]) -> Superset {
+    let Some(translated) = superset(pattern) else {
+      return Superset::Unavailable;
+    };
+    let regex = meta::Regex::builder()
+      .syntax(syntax::Config::new().unicode(false).utf8(false))
+      .configure(
+        meta::Regex::config()
+          .utf8_empty(false)
+          .nfa_size_limit(Some(SUPERSET_NFA_LIMIT))
+          .hybrid_cache_capacity(SUPERSET_CACHE_CAPACITY),
+      )
+      .build(&translated);
+    match regex {
+      Ok(regex) => {
+        let cache = regex.create_cache();
+        Superset::Built(Box::new(regex), Box::new(cache))
+      }
+      Err(_) => Superset::Unavailable,
+    }
   }
 }
 
@@ -131,10 +187,20 @@ struct LastSearch {
 }
 
 pub struct Regex {
+  #[cfg(feature = "profile")]
+  pattern: Rc<[u8]>,
   raw: *mut ffi::Opaque,
+  /// The pattern with its literal alternations factored (see `optimize`), if any
+  factored: *mut ffi::Opaque,
+  /// `factored` only matches like `raw` on ASCII text
+  factored_ascii_only: bool,
   region: *mut ffi::OnigRegion,
   /// Searches of a `\G` pattern depend on the start position and can't be reused
   has_g_anchor: bool,
+  /// Bytes a match needs at or after the search position
+  required: Option<Required>,
+  /// A DFA for a superset of the pattern on ASCII text, built on first use
+  superset: RefCell<Superset>,
   last: RefCell<LastSearch>,
 }
 
@@ -143,7 +209,42 @@ impl Drop for Regex {
     unsafe {
       ffi::onig_region_free(self.region, 1);
       ffi::onig_free(self.raw);
+      if !self.factored.is_null() {
+        ffi::onig_free(self.factored);
+      }
     }
+  }
+}
+
+/// Compile with the options `vscode-oniguruma` uses
+fn compile(pattern: &[u8]) -> Result<*mut ffi::Opaque, OnigError> {
+  initialize();
+  let _guard = COMPILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+  unsafe {
+    let mut raw = std::ptr::null_mut();
+    let mut einfo = ffi::OnigErrorInfo {
+      enc: std::ptr::null(),
+      par: std::ptr::null_mut(),
+      par_end: std::ptr::null_mut(),
+    };
+    let start = pattern.as_ptr();
+    let status = ffi::onig_new(
+      &mut raw,
+      start,
+      start.add(pattern.len()),
+      ONIG_OPTION_CAPTURE_GROUP,
+      std::ptr::addr_of!(ffi::OnigEncodingUTF8),
+      ffi::OnigDefaultSyntax,
+      &mut einfo,
+    );
+    if status != 0 {
+      let mut buf = [0u8; ONIG_MAX_ERROR_MESSAGE_LEN];
+      let len = ffi::onig_error_code_to_str(buf.as_mut_ptr(), status, &mut einfo as *mut _ as *mut c_void);
+      return Err(OnigError(
+        String::from_utf8_lossy(&buf[..len.max(0) as usize]).into_owned(),
+      ));
+    }
+    Ok(raw)
   }
 }
 
@@ -153,43 +254,40 @@ fn has_g_anchor(pattern: &[u8]) -> bool {
 
 impl Regex {
   pub fn new(pattern: &[u8]) -> Result<Regex, OnigError> {
-    initialize();
-    let _guard = COMPILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let raw = compile(pattern)?;
+    let (factored, factored_ascii_only) = match crate::optimize::factor_alternations(pattern) {
+      Some(f) => (compile(&f.pattern).unwrap_or(std::ptr::null_mut()), f.ascii_only),
+      None => (std::ptr::null_mut(), false),
+    };
+    Ok(Regex {
+      #[cfg(feature = "profile")]
+      pattern: Rc::from(pattern),
+      raw,
+      factored,
+      factored_ascii_only,
+      region: unsafe { ffi::onig_region_new() },
+      has_g_anchor: has_g_anchor(pattern),
+      required: required_bytes(pattern),
+      superset: RefCell::new(Superset::Unbuilt(Rc::from(pattern))),
+      last: RefCell::new(LastSearch {
+        str_id: 0,
+        position: 0,
+        options: 0,
+        matched: false,
+      }),
+    })
+  }
+
+  /// Plain Oniguruma search, without caches, rewrites or prefilters; for checking those
+  pub fn search_raw(&self, bytes: &[u8], position: usize) -> Option<usize> {
     unsafe {
-      let mut raw = std::ptr::null_mut();
-      let mut einfo = ffi::OnigErrorInfo {
-        enc: std::ptr::null(),
-        par: std::ptr::null_mut(),
-        par_end: std::ptr::null_mut(),
-      };
-      let start = pattern.as_ptr();
-      let status = ffi::onig_new(
-        &mut raw,
-        start,
-        start.add(pattern.len()),
-        ONIG_OPTION_CAPTURE_GROUP,
-        std::ptr::addr_of!(ffi::OnigEncodingUTF8),
-        ffi::OnigDefaultSyntax,
-        &mut einfo,
-      );
-      if status != 0 {
-        let mut buf = [0u8; ONIG_MAX_ERROR_MESSAGE_LEN];
-        let len = ffi::onig_error_code_to_str(buf.as_mut_ptr(), status, &mut einfo as *mut _ as *mut c_void);
-        return Err(OnigError(
-          String::from_utf8_lossy(&buf[..len.max(0) as usize]).into_owned(),
-        ));
+      let start = bytes.as_ptr();
+      let end = start.add(bytes.len());
+      if ffi::onig_search(self.raw, start, end, start.add(position), end, self.region, 0) >= 0 {
+        Some(*self.region().beg as usize)
+      } else {
+        None
       }
-      Ok(Regex {
-        raw,
-        region: ffi::onig_region_new(),
-        has_g_anchor: has_g_anchor(pattern),
-        last: RefCell::new(LastSearch {
-          str_id: 0,
-          position: 0,
-          options: 0,
-          matched: false,
-        }),
-      })
     }
   }
 
@@ -197,13 +295,56 @@ impl Regex {
     unsafe { &*self.region }
   }
 
-  fn search_uncached(&self, s: OnigStr, position: usize, options: c_uint) -> bool {
+  /// Leftmost start of the superset at or after `position` on ASCII text; `None` when
+  /// there's no superset, `Some(None)` when it doesn't match
+  fn superset_start(&self, bytes: &[u8], position: usize) -> Option<Option<usize>> {
+    let mut superset = self.superset.borrow_mut();
+    if let Superset::Unbuilt(pattern) = &*superset {
+      *superset = Superset::build(pattern);
+    }
+    match &mut *superset {
+      Superset::Built(regex, cache) => Some(
+        regex
+          .search_with(cache, &Input::new(bytes).range(position..))
+          .map(|m| m.start()),
+      ),
+      _ => None,
+    }
+  }
+
+  fn search_uncached(&self, s: OnigStr, mut position: usize, options: c_uint) -> bool {
+    if let (Some(required), Some(index)) = (&self.required, s.index) {
+      if (s.ascii || !required.ascii_only) && !required.may_match(index, position) {
+        self.last.borrow_mut().matched = false;
+        return false;
+      }
+    }
+    if s.ascii {
+      match self.superset_start(s.bytes, position) {
+        Some(None) => {
+          self.last.borrow_mut().matched = false;
+          return false;
+        }
+        // Nothing can match before the superset does; `\G` depends on where the search starts
+        Some(Some(start)) if !self.has_g_anchor => position = start,
+        _ => {}
+      }
+    }
+    #[cfg(feature = "profile")]
+    let started = std::time::Instant::now();
+    let reg = if !self.factored.is_null() && (s.ascii || !self.factored_ascii_only) {
+      self.factored
+    } else {
+      self.raw
+    };
     let matched = unsafe {
       let start = s.bytes.as_ptr();
       let end = start.add(s.bytes.len());
-      ffi::onig_search(self.raw, start, end, start.add(position), end, self.region, options) >= 0
+      ffi::onig_search(reg, start, end, start.add(position), end, self.region, options) >= 0
     };
     self.last.borrow_mut().matched = matched;
+    #[cfg(feature = "profile")]
+    profile::record(&self.pattern, started.elapsed());
     matched
   }
 
@@ -307,6 +448,44 @@ impl Scanner {
     Some(ScannerMatch {
       index,
       captures: regex.captures(),
+    })
+  }
+}
+
+/// Time spent searching each pattern
+#[cfg(feature = "profile")]
+pub mod profile {
+  use std::cell::RefCell;
+  use std::rc::Rc;
+  use std::time::Duration;
+
+  use rustc_hash::FxHashMap;
+
+  type Times = FxHashMap<Rc<[u8]>, (u64, Duration)>;
+
+  thread_local! {
+    static TIMES: RefCell<Times> = RefCell::default();
+  }
+
+  pub(super) fn record(pattern: &Rc<[u8]>, elapsed: Duration) {
+    TIMES.with(|t| {
+      let mut t = t.borrow_mut();
+      let e = t.entry(pattern.clone()).or_default();
+      e.0 += 1;
+      e.1 += elapsed;
+    });
+  }
+
+  /// `(pattern, searches, total time)`, slowest first
+  pub fn take() -> Vec<(String, u64, Duration)> {
+    TIMES.with(|t| {
+      let mut v: Vec<_> = t
+        .borrow_mut()
+        .drain()
+        .map(|(p, (n, d))| (String::from_utf8_lossy(&p).into_owned(), n, d))
+        .collect();
+      v.sort_by_key(|t| std::cmp::Reverse(t.2));
+      v
     })
   }
 }

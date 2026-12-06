@@ -343,7 +343,7 @@ impl NativeScanner {
     let line = &string.line;
     let s = OnigStr {
       id: string.id,
-      bytes: &line.bytes,
+      ..OnigStr::new(&line.bytes)
     };
     let m = self
       .scanner

@@ -6,10 +6,13 @@ pub mod grammar;
 pub mod matcher;
 pub mod metadata;
 pub mod onig;
+pub mod optimize;
+pub mod prefilter;
 pub mod raw;
 pub mod registry;
 pub mod rule;
 pub mod scope;
+pub mod superset;
 pub mod theme;
 pub mod utf;
 

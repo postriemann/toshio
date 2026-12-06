@@ -12,6 +12,7 @@ use rustc_hash::FxHashMap;
 use crate::matcher::{create_matchers, Matcher};
 use crate::metadata::{self, TOKEN_TYPE_NOT_SET};
 use crate::onig::{OnigError, OnigStr, RegexCache};
+use crate::prefilter::ByteIndex;
 use crate::raw::{parse_include, IncludeReference, NodeId, RawCaptures, RawGrammar, RawRepository, RawRule};
 use crate::rule::{
   CompiledRule, RegExpSource, RegExpSourceList, Rule, RuleId, RuleKind, RuleName, END_RULE_ID, WHILE_RULE_ID,
@@ -398,7 +399,8 @@ impl Grammar {
         (s.clone(), false)
       }
     };
-    let s = OnigStr::new(line);
+    let index = ByteIndex::new(line);
+    let s = OnigStr::with_index(line, &index);
     let mut tokens = LineTokens {
       tokens: Vec::new(),
       last_end: 0,
@@ -1268,7 +1270,11 @@ impl Tokenizer<'_> {
         );
         let content = self.push_name(name_scopes, capture_rule, true, line.bytes, capture_indices);
         let stack_clone = stack.push(retokenize, start as i32, -1, false, None, name_scopes, content);
-        let sub = OnigStr::new(&line.bytes[..end as usize]);
+        // The line's byte index over-approximates the substring's, which keeps the prefilter sound
+        let sub = match line.index {
+          Some(index) => OnigStr::with_index(&line.bytes[..end as usize], index),
+          None => OnigStr::new(&line.bytes[..end as usize]),
+        };
         self.tokenize_string(
           sub,
           is_first_line && start == 0,

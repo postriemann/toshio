@@ -3,12 +3,14 @@ import type { BundledLanguage } from 'shiki'
 import type { ReportItem } from '../../scripts/report-engine-js-compat'
 import fs from 'node:fs/promises'
 import { createJavaScriptRawEngine, createJavaScriptRegexEngine } from '@shikijs/engine-javascript'
+import { createNativeEngine } from '@shikijs/engine-native'
 import { createHighlighter, createOnigurumaEngine } from 'shiki'
 import { it } from 'vitest'
 
 const js = createJavaScriptRegexEngine()
 const jsRaw = createJavaScriptRawEngine()
 const wasm = await createOnigurumaEngine(() => import('shiki/wasm'))
+const native = createNativeEngine()
 
 const RANGE = [0, 20]
 
@@ -32,6 +34,12 @@ const shikiWasm = await createHighlighter({
   engine: wasm,
 })
 
+const shikiNative = await createHighlighter({
+  langs,
+  themes: ['vitesse-dark'],
+  engine: native,
+})
+
 const shikiJsPrecompiled = await createHighlighter({
   langs: await Promise.all(langs.map(lang => import(`@shikijs/langs-precompiled/${lang}`))),
   themes: ['vitesse-dark'],
@@ -51,6 +59,9 @@ for (const lang of langs) {
       }),
       b('wasm', () => {
         shikiWasm.codeToTokensBase(code, { lang, theme: 'vitesse-dark' })
+      }),
+      b('native', () => {
+        shikiNative.codeToTokensBase(code, { lang, theme: 'vitesse-dark' })
       }),
     )
   })

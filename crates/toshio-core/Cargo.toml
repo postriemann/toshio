@@ -9,8 +9,22 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+regex-automata = { version = "0.4", default-features = false, features = [
+  "std",
+  "syntax",
+  "meta",
+  "nfa-thompson",
+  "hybrid",
+  "nfa-backtrack",
+  "nfa-pikevm",
+  "perf-literal"
+] }
 rustc-hash = "2"
 serde_json = { version = "1", features = [ "preserve_order" ] }
+
+[features]
+# Time each regex search; see `examples/profile.rs`
+profile = []
 
 [build-dependencies]
 cc = "1"

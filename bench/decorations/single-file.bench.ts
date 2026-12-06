@@ -1,4 +1,5 @@
 import type { DecorationItem } from 'shiki'
+import { createNativeEngine } from '@shikijs/engine-native'
 import { createHighlighter, createOnigurumaEngine } from 'shiki'
 import { afterAll, it } from 'vitest'
 
@@ -23,11 +24,35 @@ const highlighter = await createHighlighter({
   themes: ['vitesse-dark'],
 })
 
-afterAll(() => highlighter.dispose())
+const nativeHighlighter = await createHighlighter({
+  engine: createNativeEngine(),
+  langs: ['typescript'],
+  themes: ['vitesse-dark'],
+})
+
+afterAll(() => {
+  highlighter.dispose()
+  nativeHighlighter.dispose()
+})
 
 it(`single file (${lineCount} lines and decorations)`, async ({ bench }) => {
   await bench('default decoration rendering', () => {
     highlighter.codeToHast(code, {
+      decorations,
+      lang: 'typescript',
+      theme: 'vitesse-dark',
+    })
+  }).run({
+    iterations: 3,
+    time: 0,
+    warmupIterations: 1,
+    warmupTime: 0,
+  })
+})
+
+it(`single file (${lineCount} lines and decorations), native`, async ({ bench }) => {
+  await bench('default decoration rendering, native', () => {
+    nativeHighlighter.codeToHast(code, {
       decorations,
       lang: 'typescript',
       theme: 'vitesse-dark',
@@ -63,6 +88,21 @@ const wordDecorations: DecorationItem[] = Array.from(
 it(`plain text (${wordLineCount} lines, ${wordDecorations.length} decorations)`, async ({ bench }) => {
   await bench('plain text decoration rendering', () => {
     highlighter.codeToHast(plainCode, {
+      decorations: wordDecorations,
+      lang: 'text',
+      theme: 'vitesse-dark',
+    })
+  }).run({
+    iterations: 3,
+    time: 0,
+    warmupIterations: 1,
+    warmupTime: 0,
+  })
+})
+
+it(`plain text (${wordLineCount} lines, ${wordDecorations.length} decorations), native`, async ({ bench }) => {
+  await bench('plain text decoration rendering, native', () => {
+    nativeHighlighter.codeToHast(plainCode, {
       decorations: wordDecorations,
       lang: 'text',
       theme: 'vitesse-dark',
