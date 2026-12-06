@@ -93,14 +93,17 @@ toshio runs the whole loop natively ([`crates/toshio-core`](crates/toshio-core))
 
 [`@shikijs/engine-native`](packages/engine-native) is the Node.js binding (napi-rs). Its
 engine hands Shiki a registry that replaces vscode-textmate's, and Shiki tokenizes a whole
-code string in one native call.
+code string in one native call. `codeToHtml` without transformers or decorations renders the
+lines natively too ([`html.rs`](crates/toshio-core/src/html.rs)), into the same string
+`codeToHast` and `hast-util-to-html` would produce, without building HAST.
 
 ## Correctness
 
 - Shiki's test suite passes with the native engine as the default.
 - [`compat.test.ts`](packages/engine-native/test/compat.test.ts) checks that every bundled
   language tokenizes identically to the WebAssembly engine: tokens for two themes,
-  multi-theme tokens, grammar states and scope explanations.
+  multi-theme tokens, grammar states, scope explanations, and `codeToHtml` for one and
+  several themes (also against the HAST path).
 - [`check_superset`](crates/toshio-core/examples/check_superset.rs) checks that the superset
   never rules out a real match: every pattern of every bundled grammar (25,804 patterns,
   with their `\A`/`\G` variants), from every position of every line of its sample.

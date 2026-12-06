@@ -4,6 +4,7 @@
 
 pub mod dfa;
 pub mod grammar;
+pub mod html;
 pub mod matcher;
 pub mod metadata;
 pub mod onig;

@@ -8,6 +8,7 @@ import { toHtml } from 'hast-util-to-html'
 
 import { getTransformers } from './_get-transformers'
 import { codeToHast } from './code-to-hast'
+import { nativeCodeToHtml } from './code-to-html-native'
 import { codeToTokens } from './code-to-tokens'
 
 export const hastToHtml = toHtml
@@ -20,6 +21,10 @@ export function codeToHtml(
   code: string,
   options: CodeToHastOptions,
 ): string {
+  const native = nativeCodeToHtml(primitive, code, options)
+  if (native !== undefined)
+    return native
+
   const context: ShikiTransformerContextCommon = {
     meta: {},
     options,

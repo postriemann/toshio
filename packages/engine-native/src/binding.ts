@@ -43,6 +43,20 @@ export interface NativeRegistry {
   tokenizeLine2: (grammar: number, theme: number, line: string, prev: NativeStateStack | null, timeLimit: number) => Uint32Array
   tokenizeCode: (grammar: number, themes: number[], code: string, prev: NativeStateStack | null, maxLineLength: number, timeLimit: number) => Uint32Array[]
   stateAfter: (grammar: number, code: string, prev: NativeStateStack | null, maxLineLength: number, timeLimit: number) => void
+  renderHtml: (
+    grammar: number,
+    themes: number[],
+    colors: string[][],
+    variants: string[],
+    code: string,
+    prev: NativeStateStack | null,
+    maxLineLength: number,
+    timeLimit: number,
+    multiple: boolean,
+    defaultColor: boolean,
+    cssVariablePrefix: string,
+    mergeWhitespaces: boolean,
+  ) => string | null
   rethemeLastLine: (grammar: number, theme: number) => Uint32Array
   lastStack: () => NativeStateStack | null
   lastStoppedEarly: () => boolean

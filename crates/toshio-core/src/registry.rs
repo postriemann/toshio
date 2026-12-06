@@ -3,6 +3,7 @@
 use std::rc::Rc;
 
 use crate::grammar::{BalancedBracketSelectors, Grammar, GrammarMap, LineResult, RawToken, StateStack};
+use crate::html::{render_lines, HtmlOptions, HtmlTheme};
 use crate::metadata;
 use crate::onig::RegexCache;
 use crate::raw::RawGrammar;
@@ -259,6 +260,24 @@ impl Registry {
       stack = Some(result.stack);
     }
     Ok(CodeTokens { themes: out, stack })
+  }
+
+  /// The lines of `codeToHtml` for `code` (see `html`); `None` when the code has lone
+  /// surrogates. The state after the last line is returned too.
+  pub fn render_html(
+    &mut self,
+    grammar: GrammarId,
+    themes: &[(ThemeId, HtmlTheme)],
+    code: &[u16],
+    prev: Option<Rc<StateStack>>,
+    options: &TokenizeOptions,
+    html: &HtmlOptions,
+  ) -> Result<(Option<String>, Option<Rc<StateStack>>), String> {
+    let ids: Vec<ThemeId> = themes.iter().map(|(id, _)| *id).collect();
+    let tokens = self.tokenize_code(grammar, &ids, code, prev, options)?;
+    let html_themes: Vec<&HtmlTheme> = themes.iter().map(|(_, t)| t).collect();
+    let lines = render_lines(code, &tokens.themes, &html_themes, html);
+    Ok((lines, tokens.stack))
   }
 
   /// Scan `code` only for the state at its end (`grammarContextCode`)

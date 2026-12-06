@@ -105,27 +105,9 @@ export function tokensToHast(
 
   const {
     structure = 'classic',
-    tabindex = '0',
   } = options
 
-  const properties: Element['properties'] = {
-    class: `shiki ${options.themeName || ''}`,
-  }
-
-  if (options.rootStyle !== false) {
-    if (options.rootStyle != null)
-      properties.style = options.rootStyle
-    else
-      properties.style = `background-color:${options.bg};color:${options.fg}`
-  }
-
-  if (tabindex !== false && tabindex != null)
-    properties.tabindex = tabindex.toString()
-
-  for (const [key, value] of Object.entries(options.meta || {})) {
-    if (!key.startsWith('_'))
-      properties[key] = value
-  }
+  const properties = preProperties(options)
 
   let preNode: Element = {
     type: 'element',
@@ -308,6 +290,36 @@ export function tokensToHast(
     setLastGrammarStateToMap(result, grammarState)
 
   return result
+}
+
+/**
+ * Properties of the `<pre>` element.
+ */
+export function preProperties(options: CodeToHastRenderOptions): Element['properties'] {
+  const {
+    tabindex = '0',
+  } = options
+
+  const properties: Element['properties'] = {
+    class: `shiki ${options.themeName || ''}`,
+  }
+
+  if (options.rootStyle !== false) {
+    if (options.rootStyle != null)
+      properties.style = options.rootStyle
+    else
+      properties.style = `background-color:${options.bg};color:${options.fg}`
+  }
+
+  if (tabindex !== false && tabindex != null)
+    properties.tabindex = tabindex.toString()
+
+  for (const [key, value] of Object.entries(options.meta || {})) {
+    if (!key.startsWith('_'))
+      properties[key] = value
+  }
+
+  return properties
 }
 
 function mergeWhitespaceTokens(tokens: ThemedToken[][]): ThemedToken[][] {

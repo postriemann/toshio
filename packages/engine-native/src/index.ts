@@ -5,7 +5,7 @@ import { getLoadError, loadBinding } from './binding'
 import { NativeSyncRegistry } from './registry'
 import { NativeEngineScanner, NativeEngineString } from './scanner'
 
-export type { NativeCodeTokens } from './registry'
+export type { NativeCodeTokens, NativeHtmlOptions } from './registry'
 export { LONG_LINE, NativeGrammar, NativeSyncRegistry } from './registry'
 
 /**

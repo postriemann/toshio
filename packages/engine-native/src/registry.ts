@@ -52,6 +52,17 @@ export interface NativeCodeTokens {
 
 export const LONG_LINE = 0xFFFFFFFF
 
+export interface NativeHtmlOptions {
+  maxLineLength: number
+  timeLimit: number
+  /** Render for `themes` (with CSS variables) rather than `theme` */
+  multiple: boolean
+  /** With `themes`: the first theme is the default color, without a variable */
+  defaultColor: boolean
+  cssVariablePrefix: string
+  mergeWhitespaces: boolean
+}
+
 /**
  * vscode-textmate's `INITIAL` (`StateStackImpl.NULL`): no parent and no scopes.
  */
@@ -277,6 +288,42 @@ export class NativeGrammar {
       lines,
       colorMaps: ids.map(id => registry.colorMapOf(id)),
       stack: this._lastStack(prevState),
+    }
+  }
+
+  /**
+   * The lines of `codeToHtml` (the content of `<code>`), rendered natively; `null` when
+   * the code can't be (it has lone surrogates).
+   */
+  renderHtml(
+    code: string,
+    themes: IRawTheme[],
+    colors: string[][],
+    variants: string[],
+    prevState: StateStack | null | undefined,
+    options: NativeHtmlOptions,
+  ): string | null {
+    const registry = this._registry
+    registry._sync()
+    const ids = themes.map(t => registry.themeId(t))
+    try {
+      return registry._native.renderHtml(
+        this._id,
+        ids,
+        colors,
+        variants,
+        code,
+        this._stack(prevState),
+        options.maxLineLength,
+        options.timeLimit,
+        options.multiple,
+        options.defaultColor,
+        options.cssVariablePrefix,
+        options.mergeWhitespaces,
+      )
+    }
+    catch (e) {
+      rethrow(e)
     }
   }
 

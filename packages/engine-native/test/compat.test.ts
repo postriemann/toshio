@@ -45,6 +45,29 @@ describe.skipIf(!hasSamples)('native engine matches the WebAssembly engine', asy
     const state = native.getLastGrammarState(code, { lang, theme: themes[0] })
     expect(state.getScopes()).toEqual(wasm.getLastGrammarState(code, { lang, theme: themes[0] }).getScopes())
 
+    // `codeToHtml` is rendered natively; with a transformer it goes through HAST
+    const htmlOptions = [
+      { lang, theme: themes[0] },
+      {
+        lang,
+        themes: { light: themes[1], dark: themes[0] },
+      },
+      {
+        lang,
+        themes: { light: themes[1], dark: themes[0] },
+        defaultColor: false,
+        cssVariablePrefix: '--s-',
+      },
+    ] as const
+    for (const o of htmlOptions) {
+      const html = native.codeToHtml(code, o)
+      expect(html).toBe(wasm.codeToHtml(code, o))
+      expect(html).toBe(native.codeToHtml(code, {
+        ...o,
+        transformers: [{}],
+      }))
+    }
+
     const explained = { lang, theme: themes[0], includeExplanation: true } as const
     const lines = code.split('\n').slice(0, 20).join('\n')
     expect(native.codeToTokensBase(lines, explained)).toEqual(wasm.codeToTokensBase(lines, explained))

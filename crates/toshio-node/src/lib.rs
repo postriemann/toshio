@@ -7,6 +7,7 @@ use napi::bindgen_prelude::*;
 use napi::{JsString, JsStringUtf16};
 use napi_derive::napi;
 use toshio_core::grammar::RawToken;
+use toshio_core::html::{HtmlOptions, HtmlTheme};
 use toshio_core::onig::{
   OnigStr, RegexCache, Scanner, ONIG_OPTION_NOT_BEGIN_POSITION, ONIG_OPTION_NOT_BEGIN_STRING,
   ONIG_OPTION_NOT_END_STRING,
@@ -205,6 +206,59 @@ impl NativeRegistry {
     self.last_stack = result.stack;
     self.last_stopped_early = false;
     Ok(result.themes.into_iter().map(Uint32Array::new).collect())
+  }
+
+  /// The lines of `codeToHtml` for `code`, one theme or several (`multiple`);
+  /// `null` when the code has lone surrogates. The final state is read with `lastStack()`.
+  #[napi]
+  #[allow(clippy::too_many_arguments)]
+  pub fn render_html(
+    &mut self,
+    grammar: u32,
+    themes: Vec<u32>,
+    colors: Vec<Vec<String>>,
+    variants: Vec<String>,
+    code: JsString,
+    prev: Option<&NativeStateStack>,
+    max_line_length: u32,
+    time_limit: u32,
+    multiple: bool,
+    default_color: bool,
+    css_variable_prefix: String,
+    merge_whitespaces: bool,
+  ) -> Result<Option<String>> {
+    let code = code.into_utf16()?;
+    let options = TokenizeOptions {
+      max_line_length,
+      time_limit,
+    };
+    let html = HtmlOptions {
+      multiple,
+      default_color,
+      css_variable_prefix,
+      merge_whitespaces,
+    };
+    let themes: Vec<_> = themes
+      .into_iter()
+      .zip(colors)
+      .zip(variants)
+      .map(|((id, colors), variant)| (id, HtmlTheme { colors, variant }))
+      .collect();
+    let (lines, stack) = self
+      .inner
+      .borrow_mut()
+      .render_html(
+        grammar,
+        &themes,
+        units(&code),
+        prev.map(|p| p.stack.clone()),
+        &options,
+        &html,
+      )
+      .map_err(to_napi)?;
+    self.last_stack = stack;
+    self.last_stopped_early = false;
+    Ok(lines)
   }
 
   /// Scan `code` for the state at its end only

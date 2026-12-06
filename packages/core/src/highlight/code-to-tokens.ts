@@ -29,15 +29,7 @@ export function codeToTokens(
       colorsRendering = 'css-vars',
     } = options
 
-    const themes = Object
-      .entries(options.themes)
-      .filter(i => i[1])
-      .map(i => ({ color: i[0], theme: i[1]! }))
-      .sort((a, b) => a.color === defaultColor
-        ? -1
-        : b.color === defaultColor
-          ? 1
-          : 0)
+    const themes = themesInOrder(options)
 
     if (themes.length === 0)
       throw new ShikiError('`themes` option must not be empty')
@@ -62,15 +54,11 @@ export function codeToTokens(
     if (grammarState)
       setLastGrammarStateToMap(tokens, grammarState)
 
-    const themeColorReplacements = themes.map(t => resolveColorReplacements(t.theme, options))
-
-    fg = mapThemeColors(themes, themeRegs, themeColorReplacements, cssVariablePrefix, defaultColor, 'fg', colorsRendering)
-    bg = mapThemeColors(themes, themeRegs, themeColorReplacements, cssVariablePrefix, defaultColor, 'bg', colorsRendering)
-
-    themeName = `shiki-themes ${themeRegs.map(t => t.name).join(' ')}`
-    rootStyle = defaultColor
-      ? undefined
-      : [fg, bg].join(';')
+    const root = themesRoot(options, themes, themeRegs)
+    fg = root.fg
+    bg = root.bg
+    themeName = root.themeName
+    rootStyle = root.rootStyle
   }
   else if ('theme' in options) {
     const colorReplacements = resolveColorReplacements(options.theme, options)
@@ -98,6 +86,48 @@ export function codeToTokens(
     themeName,
     rootStyle,
     grammarState,
+  }
+}
+
+/**
+ * The entries of `themes`, the `defaultColor` one first.
+ */
+export function themesInOrder(options: CodeOptionsMultipleThemes): Array<{ color: string, theme: ThemeRegistrationAny | StringLiteralUnion<string> }> {
+  const { defaultColor = 'light' } = options
+  return Object
+    .entries(options.themes)
+    .filter(i => i[1])
+    .map(i => ({ color: i[0], theme: i[1]! }))
+    .sort((a, b) => a.color === defaultColor
+      ? -1
+      : b.color === defaultColor
+        ? 1
+        : 0)
+}
+
+/**
+ * Colors and name of the root element for `themes`.
+ */
+export function themesRoot(
+  options: CodeOptionsMultipleThemes,
+  themes: Array<{ color: string, theme: ThemeRegistrationAny | StringLiteralUnion<string> }>,
+  themeRegs: ThemeRegistrationAny[],
+): { fg: string, bg: string, themeName: string, rootStyle: string | undefined } {
+  const {
+    defaultColor = 'light',
+    cssVariablePrefix = '--shiki-',
+    colorsRendering = 'css-vars',
+  } = options
+  const themeColorReplacements = themes.map(t => resolveColorReplacements(t.theme, options))
+  const fg = mapThemeColors(themes, themeRegs, themeColorReplacements, cssVariablePrefix, defaultColor, 'fg', colorsRendering)
+  const bg = mapThemeColors(themes, themeRegs, themeColorReplacements, cssVariablePrefix, defaultColor, 'bg', colorsRendering)
+  return {
+    fg,
+    bg,
+    themeName: `shiki-themes ${themeRegs.map(t => t.name).join(' ')}`,
+    rootStyle: defaultColor
+      ? undefined
+      : [fg, bg].join(';'),
   }
 }
 
