@@ -40,7 +40,7 @@ export function splitToken<
 }
 
 // Find the first candidate so each token only scans its contained breakpoints.
-function findFirstBreakpointAfter(breakpoints: number[], offset: number): number {
+function findFirstBreakpointAfter(breakpoints: ArrayLike<number>, offset: number): number {
   let start = 0
   let end = breakpoints.length
 
@@ -64,17 +64,16 @@ export function splitTokens<
   tokens: T[][],
   breakpoints: number[] | Set<number>,
 ): T[][] {
-  const sorted = [
-    ...(breakpoints instanceof Set
-      ? breakpoints
-      : new Set(breakpoints)),
-  ].sort((a, b) => a - b)
+  // A typed array sorts numerically, without calling back into JavaScript. Repeated
+  // breakpoints don't need removing: `splitToken` skips offsets that don't advance.
+  const sorted = Float64Array.from(breakpoints).sort()
 
   if (!sorted.length)
     return tokens
 
   return tokens.map((line) => {
-    return line.flatMap((token) => {
+    const result: T[] = []
+    for (const token of line) {
       const tokenEnd = token.offset + token.content.length
       const start = findFirstBreakpointAfter(sorted, token.offset)
       let end = start
@@ -82,15 +81,19 @@ export function splitTokens<
       while (end < sorted.length && sorted[end] < tokenEnd)
         end++
 
-      if (start === end)
-        return token
+      if (start === end) {
+        result.push(token)
+        continue
+      }
 
-      const breakpointsInToken = sorted.slice(start, end)
-      for (let index = 0; index < breakpointsInToken.length; index++)
-        breakpointsInToken[index] -= token.offset
+      const breakpointsInToken: number[] = []
+      for (let index = start; index < end; index++)
+        breakpointsInToken.push(sorted[index] - token.offset)
 
-      return splitToken(token, breakpointsInToken)
-    })
+      for (const part of splitToken(token, breakpointsInToken))
+        result.push(part)
+    }
+    return result
   })
 }
 
