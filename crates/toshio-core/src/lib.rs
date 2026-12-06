@@ -2,6 +2,7 @@
 //!
 //! This is a port of vscode-textmate (as used by Shiki) that produces the same tokens.
 
+pub mod dfa;
 pub mod grammar;
 pub mod matcher;
 pub mod metadata;

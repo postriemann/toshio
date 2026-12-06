@@ -961,10 +961,15 @@ impl Tokenizer<'_> {
       is_first_line = r.3;
     }
 
-    let start_time = if time_limit != 0 { Some(Instant::now()) } else { None };
+    let start_time = if time_limit != 0 {
+      Some((Instant::now(), crate::onig::build_time()))
+    } else {
+      None
+    };
     loop {
-      if let Some(t) = start_time {
-        if t.elapsed().as_millis() > time_limit as u128 {
+      if let Some((t, built)) = start_time {
+        let elapsed = t.elapsed().saturating_sub(crate::onig::build_time() - built);
+        if elapsed.as_millis() > time_limit as u128 {
           return Ok((stack, true));
         }
       }

@@ -25,6 +25,8 @@ serde_json = { version = "1", features = [ "preserve_order" ] }
 [features]
 # Time each regex search; see `examples/profile.rs`
 profile = []
+# Check every combined-automaton result against plain scanning (slow)
+verify = []
 
 [build-dependencies]
 cc = "1"

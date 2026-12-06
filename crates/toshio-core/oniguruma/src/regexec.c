@@ -1320,16 +1320,12 @@ struct OnigCalloutArgsStruct {
 } while(0);
 
 
+/* toshio: an alloca'd stack isn't copied to the heap for the next match_at to reuse;
+   its contents aren't read again, and the next match_at allocas its own. Only a stack
+   that grew onto the heap is kept. */
 #define STACK_SAVE(msa,is_alloca,alloc_base) do{\
   (msa)->stack_n = (int )(stk_end - stk_base);\
-  if ((is_alloca) != 0) {\
-    size_t size = sizeof(StkPtrType) * (msa)->ptr_num\
-                + sizeof(StackType) * (msa)->stack_n;\
-    (msa)->stack_p = xmalloc(size);\
-    CHECK_NULL_RETURN_MEMERR((msa)->stack_p);\
-    xmemcpy((msa)->stack_p, (alloc_base), size);\
-  }\
-  else {\
+  if ((is_alloca) == 0) {\
     (msa)->stack_p = (alloc_base);\
   };\
 } while(0)

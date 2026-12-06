@@ -719,7 +719,29 @@ importers:
         specifier: catalog:cli
         version: 4.156.0(@types/node@26.6.6)
 
-  bench/bundle-test: {}
+  bench/bundle-test:
+    devDependencies:
+      '@shikijs/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      '@shikijs/engine-javascript':
+        specifier: workspace:*
+        version: link:../../packages/engine-javascript
+      '@shikijs/engine-native':
+        specifier: workspace:*
+        version: link:../../packages/engine-native
+      '@shikijs/engine-oniguruma':
+        specifier: workspace:*
+        version: link:../../packages/engine-oniguruma
+      '@shikijs/langs':
+        specifier: workspace:*
+        version: link:../../packages/langs
+      '@shikijs/langs-precompiled':
+        specifier: workspace:*
+        version: link:../../packages/langs-precompiled
+      '@shikijs/themes':
+        specifier: workspace:*
+        version: link:../../packages/themes
 
   packages/cli:
     dependencies:

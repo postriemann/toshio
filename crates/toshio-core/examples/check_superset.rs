@@ -62,9 +62,11 @@ fn check(lang: &str, root: &str) -> (usize, usize, Vec<String>) {
     for pattern in variants {
       let Ok(onig) = Regex::new(&pattern) else { continue };
       checked += 1;
-      let Some(translation) = superset(&pattern) else {
+      let Some(translation) = superset(&pattern, true) else {
         continue;
       };
+      let look_behind = translation.look_behind;
+      let translation = translation.pattern;
       let Ok(dfa) = Dfa::builder()
         .syntax(syntax::Config::new().unicode(false).utf8(false))
         .build(&translation)
@@ -77,7 +79,9 @@ fn check(lang: &str, root: &str) -> (usize, usize, Vec<String>) {
         let bytes = line.as_bytes();
         for p in 0..=bytes.len() {
           let expected = onig.search_raw(bytes, p);
-          let got = dfa.find(Input::new(bytes).range(p..)).map(|m| m.start());
+          let got = dfa
+            .find(Input::new(bytes).range(p.saturating_sub(look_behind)..))
+            .map(|m| m.start().max(p));
           if let Some(s) = expected {
             if got.is_none_or(|d| d > s) {
               failures.push(format!(

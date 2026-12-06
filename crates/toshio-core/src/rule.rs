@@ -2,6 +2,8 @@
 
 use std::rc::Rc;
 
+use rustc_hash::FxHashMap;
+
 use crate::onig::{OnigError, RegexCache, Scanner, UNMATCHED};
 use crate::scope::{ScopeId, Scopes};
 
@@ -302,7 +304,15 @@ pub struct RegExpSourceList {
   has_anchors: bool,
   cached: Option<Rc<CompiledRule>>,
   anchor_cache: [Option<Rc<CompiledRule>>; 4],
+  /// Compiled rules of earlier sources of a back-referencing `end`/`while`, by source.
+  /// vscode-textmate recompiles whenever the source changes; keeping them is only caching.
+  previous: FxHashMap<Rc<[u8]>, Compiled>,
 }
+
+type Compiled = (Option<Rc<CompiledRule>>, [Option<Rc<CompiledRule>>; 4]);
+
+/// Sources of a back-referencing pattern kept compiled per list
+const MAX_PREVIOUS_SOURCES: usize = 32;
 
 impl RegExpSourceList {
   pub fn push(&mut self, item: RegExpSource) {
@@ -325,8 +335,15 @@ impl RegExpSourceList {
 
   pub fn set_source(&mut self, index: usize, source: &Rc<[u8]>) {
     if self.items[index].source != *source {
-      self.cached = None;
-      self.anchor_cache = Default::default();
+      if self.previous.len() >= MAX_PREVIOUS_SOURCES {
+        self.previous.clear();
+      }
+      let compiled = (self.cached.take(), std::mem::take(&mut self.anchor_cache));
+      self.previous.insert(self.items[index].source.clone(), compiled);
+      if let Some((cached, anchor_cache)) = self.previous.remove(source) {
+        self.cached = cached;
+        self.anchor_cache = anchor_cache;
+      }
       self.items[index].set_source(source.clone());
     }
   }

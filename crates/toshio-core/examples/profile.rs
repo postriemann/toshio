@@ -74,6 +74,9 @@ fn main() {
       count / iterations as u64,
       times.len()
     );
+    for (what, n) in toshio_core::onig::profile::take_counts() {
+      println!("{:>9} {what}", n / iterations as u64);
+    }
     for (pattern, n, d) in times.iter().take(12) {
       let shown: String = pattern.chars().take(110).collect();
       println!(

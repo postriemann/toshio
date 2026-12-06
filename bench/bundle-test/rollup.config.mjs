@@ -20,6 +20,17 @@ export default [
     plugins,
   },
   {
+    input: 'index-native.ts',
+    output: {
+      file: 'dist/index-native.min.mjs',
+      format: 'es',
+      inlineDynamicImports: true,
+    },
+    plugins,
+    // The native addon is loaded from the package at runtime
+    external: ['@shikijs/engine-native'],
+  },
+  {
     input: 'index-lite.ts',
     output: {
       file: 'dist/index-lite.min.mjs',

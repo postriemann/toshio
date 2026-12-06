@@ -53,6 +53,14 @@ export interface NativeCodeTokens {
 export const LONG_LINE = 0xFFFFFFFF
 
 /**
+ * vscode-textmate's `INITIAL` (`StateStackImpl.NULL`): no parent and no scopes.
+ */
+function isInitial(state: StateStack): boolean {
+  const s = state as unknown as { parent?: unknown, nameScopesList?: unknown }
+  return s.parent === null && s.nameScopesList === null
+}
+
+/**
  * Drop-in for vscode-textmate's `SyncRegistry` that tokenizes in Rust.
  *
  * vscode-textmate's `Registry` keeps loading grammars and their dependencies into
@@ -201,6 +209,9 @@ export class NativeGrammar {
       return null
     if (state instanceof (this._registry._binding.NativeStateStack as any))
       return state as unknown as NativeStateStack
+    // `INITIAL` of another copy of vscode-textmate, as when bundled
+    if (isInitial(state))
+      return null
     throw new ShikiError('Invalid grammar state: it was not created by the native engine')
   }
 

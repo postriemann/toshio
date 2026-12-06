@@ -12,11 +12,9 @@ use std::sync::{Mutex, Once};
 
 use rustc_hash::FxHashMap;
 
+use crate::dfa::Dfa;
 use crate::prefilter::{required_bytes, ByteIndex, Required};
 use crate::superset::superset;
-use regex_automata::meta;
-use regex_automata::util::syntax;
-use regex_automata::Input;
 
 mod ffi {
   use std::ffi::{c_int, c_uchar, c_uint, c_void};
@@ -63,6 +61,14 @@ mod ffi {
       end: *const c_uchar,
       start: *const c_uchar,
       range: *const c_uchar,
+      region: *mut OnigRegion,
+      option: c_uint,
+    ) -> c_int;
+    pub fn onig_match(
+      reg: *mut Opaque,
+      str: *const c_uchar,
+      end: *const c_uchar,
+      at: *const c_uchar,
       region: *mut OnigRegion,
       option: c_uint,
     ) -> c_int;
@@ -146,35 +152,27 @@ impl<'a> OnigStr<'a> {
 }
 
 enum Superset {
-  Unbuilt(Rc<[u8]>),
-  Built(Box<meta::Regex>, Box<meta::Cache>),
+  /// Built once the regex has been searched this many more times
+  Unbuilt(u32),
+  /// The automaton, and how far before the position to search from
+  Built(Box<Dfa>, usize),
   Unavailable,
 }
 
+/// Regexes searched only a few times aren't worth building an automaton for
+const SUPERSET_AFTER_SEARCHES: u32 = 2;
 /// Automata bigger than this aren't worth their cost
 const SUPERSET_NFA_LIMIT: usize = 4 << 20;
-const SUPERSET_CACHE_CAPACITY: usize = 256 << 10;
+const SUPERSET_CACHE_CAPACITY: usize = 2 << 20;
 
 impl Superset {
   fn build(pattern: &[u8]) -> Superset {
-    let Some(translated) = superset(pattern) else {
+    let Some(translated) = superset(pattern, true) else {
       return Superset::Unavailable;
     };
-    let regex = meta::Regex::builder()
-      .syntax(syntax::Config::new().unicode(false).utf8(false))
-      .configure(
-        meta::Regex::config()
-          .utf8_empty(false)
-          .nfa_size_limit(Some(SUPERSET_NFA_LIMIT))
-          .hybrid_cache_capacity(SUPERSET_CACHE_CAPACITY),
-      )
-      .build(&translated);
-    match regex {
-      Ok(regex) => {
-        let cache = regex.create_cache();
-        Superset::Built(Box::new(regex), Box::new(cache))
-      }
-      Err(_) => Superset::Unavailable,
+    match Dfa::new(&[translated.pattern], SUPERSET_NFA_LIMIT, SUPERSET_CACHE_CAPACITY) {
+      Some(dfa) => Superset::Built(Box::new(dfa), translated.look_behind),
+      None => Superset::Unavailable,
     }
   }
 }
@@ -187,7 +185,6 @@ struct LastSearch {
 }
 
 pub struct Regex {
-  #[cfg(feature = "profile")]
   pattern: Rc<[u8]>,
   raw: *mut ffi::Opaque,
   /// The pattern with its literal alternations factored (see `optimize`), if any
@@ -195,6 +192,8 @@ pub struct Regex {
   /// `factored` only matches like `raw` on ASCII text
   factored_ascii_only: bool,
   region: *mut ffi::OnigRegion,
+  /// For anchored attempts, which mustn't overwrite the cached search in `region`
+  match_region: *mut ffi::OnigRegion,
   /// Searches of a `\G` pattern depend on the start position and can't be reused
   has_g_anchor: bool,
   /// Bytes a match needs at or after the search position
@@ -208,6 +207,7 @@ impl Drop for Regex {
   fn drop(&mut self) {
     unsafe {
       ffi::onig_region_free(self.region, 1);
+      ffi::onig_region_free(self.match_region, 1);
       ffi::onig_free(self.raw);
       if !self.factored.is_null() {
         ffi::onig_free(self.factored);
@@ -260,15 +260,15 @@ impl Regex {
       None => (std::ptr::null_mut(), false),
     };
     Ok(Regex {
-      #[cfg(feature = "profile")]
       pattern: Rc::from(pattern),
       raw,
       factored,
       factored_ascii_only,
       region: unsafe { ffi::onig_region_new() },
+      match_region: unsafe { ffi::onig_region_new() },
       has_g_anchor: has_g_anchor(pattern),
       required: required_bytes(pattern),
-      superset: RefCell::new(Superset::Unbuilt(Rc::from(pattern))),
+      superset: RefCell::new(Superset::Unbuilt(SUPERSET_AFTER_SEARCHES)),
       last: RefCell::new(LastSearch {
         str_id: 0,
         position: 0,
@@ -291,6 +291,34 @@ impl Regex {
     }
   }
 
+  /// Captures of a match starting exactly at `at`, if any
+  fn match_at(&self, s: OnigStr, at: usize, options: c_uint) -> Option<Vec<(u32, u32)>> {
+    let reg = if !self.factored.is_null() && (s.ascii || !self.factored_ascii_only) {
+      self.factored
+    } else {
+      self.raw
+    };
+    let matched = unsafe {
+      let start = s.bytes.as_ptr();
+      ffi::onig_match(
+        reg,
+        start,
+        start.add(s.bytes.len()),
+        start.add(at),
+        self.match_region,
+        options,
+      ) >= 0
+    };
+    if !matched {
+      return None;
+    }
+    let region = unsafe { &*self.match_region };
+    if region.num_regs > MAX_REGIONS {
+      return Some(Vec::new());
+    }
+    Some(region_captures(region))
+  }
+
   fn region(&self) -> &ffi::OnigRegion {
     unsafe { &*self.region }
   }
@@ -299,15 +327,18 @@ impl Regex {
   /// there's no superset, `Some(None)` when it doesn't match
   fn superset_start(&self, bytes: &[u8], position: usize) -> Option<Option<usize>> {
     let mut superset = self.superset.borrow_mut();
-    if let Superset::Unbuilt(pattern) = &*superset {
-      *superset = Superset::build(pattern);
+    if let Superset::Unbuilt(n) = &mut *superset {
+      if *n > 0 {
+        *n -= 1;
+        return None;
+      }
+      *superset = build_timed(|| Superset::build(&self.pattern));
     }
     match &mut *superset {
-      Superset::Built(regex, cache) => Some(
-        regex
-          .search_with(cache, &Input::new(bytes).range(position..))
-          .map(|m| m.start()),
-      ),
+      Superset::Built(dfa, look_behind) => {
+        let found = dfa.find(bytes, position.saturating_sub(*look_behind))?;
+        Some(found.map(|(start, _)| start.max(position)))
+      }
       _ => None,
     }
   }
@@ -373,19 +404,39 @@ impl Regex {
 
   /// Captures of the last successful search, as byte offsets
   fn captures(&self) -> Vec<(u32, u32)> {
-    let region = self.region();
-    let n = region.num_regs.max(0) as usize;
-    let mut out = Vec::with_capacity(n);
-    for i in 0..n {
-      let (b, e) = unsafe { (*region.beg.add(i), *region.end.add(i)) };
-      if b < 0 {
-        out.push((UNMATCHED, UNMATCHED));
-      } else {
-        out.push((b as u32, e as u32));
-      }
-    }
-    out
+    region_captures(self.region())
   }
+}
+
+fn region_captures(region: &ffi::OnigRegion) -> Vec<(u32, u32)> {
+  let n = region.num_regs.max(0) as usize;
+  let mut out = Vec::with_capacity(n);
+  for i in 0..n {
+    let (b, e) = unsafe { (*region.beg.add(i), *region.end.add(i)) };
+    if b < 0 {
+      out.push((UNMATCHED, UNMATCHED));
+    } else {
+      out.push((b as u32, e as u32));
+    }
+  }
+  out
+}
+
+thread_local! {
+  static BUILD_TIME: Cell<std::time::Duration> = const { Cell::new(std::time::Duration::ZERO) };
+}
+
+fn build_timed<T>(f: impl FnOnce() -> T) -> T {
+  let started = std::time::Instant::now();
+  let built = f();
+  BUILD_TIME.with(|t| t.set(t.get() + started.elapsed()));
+  built
+}
+
+/// Time spent building automata on this thread so far. Tokenization time limits leave it
+/// out: it's a one-off cost the WebAssembly engine doesn't have.
+pub fn build_time() -> std::time::Duration {
+  BUILD_TIME.with(|t| t.get())
 }
 
 /// Compiled regexes deduplicated by pattern source.
@@ -405,24 +456,168 @@ impl RegexCache {
   }
 }
 
+type Captures = Vec<(u32, u32)>;
+
 pub struct ScannerMatch {
   pub index: usize,
   pub captures: Vec<(u32, u32)>,
 }
 
+/// One automaton for the supersets of all regexes of a scanner (see `superset`)
+enum Combined {
+  /// Not built yet; built once the scanner has been used this many more times
+  Unbuilt(u32),
+  Built(Box<CombinedAutomaton>),
+  Unavailable,
+}
+
+/// Scanners that are only used a few times (like those rebuilt for each distinct end of
+/// a here-document) aren't worth building a combined automaton for
+const COMBINED_AFTER_SCANS: u32 = 8;
+const COMBINED_NFA_LIMIT: usize = 32 << 20;
+/// Patterns (huge keyword lists) whose superset is longer than this make a combined automaton
+/// slow to build and to run; they are searched on their own
+const COMBINED_MAX_PATTERN_BYTES: usize = 8 << 10;
+const COMBINED_CACHE_CAPACITY: usize = 2 << 20;
+
+struct CombinedAutomaton {
+  dfa: Dfa,
+  /// Regex index of each pattern of the automaton
+  members: Vec<usize>,
+  /// Regexes left out (too large), searched on their own
+  outside: Vec<usize>,
+}
+
+impl Combined {
+  fn build(regexes: &[Rc<Regex>]) -> Combined {
+    #[cfg(feature = "profile")]
+    profile::count("combined built");
+    let (mut members, mut outside, mut patterns) = (Vec::new(), Vec::new(), Vec::new());
+    for (i, r) in regexes.iter().enumerate() {
+      match superset(&r.pattern, false) {
+        Some(s) if s.pattern.len() <= COMBINED_MAX_PATTERN_BYTES => {
+          members.push(i);
+          patterns.push(s.pattern);
+        }
+        _ => outside.push(i),
+      }
+    }
+    if patterns.is_empty() {
+      return Combined::Unavailable;
+    }
+    match Dfa::new(&patterns, COMBINED_NFA_LIMIT, COMBINED_CACHE_CAPACITY) {
+      Some(dfa) => Combined::Built(Box::new(CombinedAutomaton { dfa, members, outside })),
+      None => Combined::Unavailable,
+    }
+  }
+}
+
 /// A list of regexes searched together for the leftmost match.
 pub struct Scanner {
   regexes: Vec<Rc<Regex>>,
+  combined: RefCell<Combined>,
 }
 
 impl Scanner {
   pub fn new(cache: &mut RegexCache, patterns: &[Rc<[u8]>]) -> Result<Scanner, OnigError> {
     let regexes = patterns.iter().map(|p| cache.get(p)).collect::<Result<Vec<_>, _>>()?;
-    Ok(Scanner { regexes })
+    Ok(Scanner {
+      regexes,
+      combined: RefCell::new(Combined::Unbuilt(COMBINED_AFTER_SCANS)),
+    })
+  }
+
+  /// The leftmost match through the combined automaton, on ASCII text. Its leftmost
+  /// superset match (start `c`, regex `k`) is the leftmost match of its member regexes
+  /// when regex `k` matches at `c`: no member matches before `c`, and none before `k`
+  /// matches at `c`, or its superset would have. Regexes left out of the automaton are
+  /// searched on their own. `None` when undecided.
+  fn find_combined(&self, s: OnigStr, position: usize) -> Option<Option<ScannerMatch>> {
+    let mut combined = self.combined.borrow_mut();
+    if let Combined::Unbuilt(n) = &mut *combined {
+      if *n > 0 {
+        *n -= 1;
+        return None;
+      }
+      *combined = build_timed(|| Combined::build(&self.regexes));
+    }
+    let Combined::Built(automaton) = &mut *combined else {
+      return None;
+    };
+    let CombinedAutomaton { dfa, members, outside } = &mut **automaton;
+    // (position, regex index, captures)
+    let mut best: Option<(usize, usize, Captures)> = None;
+    if let Some((at, member)) = dfa.find(s.bytes, position)? {
+      let index = members[member];
+      let candidate = &self.regexes[index];
+      // `\G` means the search position, not where an anchored attempt starts
+      if candidate.has_g_anchor && at != position {
+        return None;
+      }
+      let Some(captures) = candidate.match_at(s, at, 0) else {
+        #[cfg(feature = "profile")]
+        profile::count("combined: false positive");
+        return None;
+      };
+      #[cfg(feature = "profile")]
+      profile::count("combined: match");
+      best = Some((at, index, captures));
+    }
+    for &index in outside.iter() {
+      let regex = &self.regexes[index];
+      if !regex.search(s, position, 0) || regex.region().num_regs <= 0 {
+        continue;
+      }
+      let at = unsafe { *regex.region().beg } as usize;
+      if best.as_ref().is_none_or(|(b, i, _)| (at, index) < (*b, *i)) {
+        let captures = if regex.region().num_regs > MAX_REGIONS {
+          Vec::new()
+        } else {
+          regex.captures()
+        };
+        best = Some((at, index, captures));
+      }
+    }
+    match best {
+      // More groups than `vscode-oniguruma` reports: no match
+      Some((_, _, captures)) if captures.is_empty() => Some(None),
+      Some((_, index, captures)) => Some(Some(ScannerMatch { index, captures })),
+      None => Some(None),
+    }
   }
 
   /// Leftmost match of any regex at or after `position`; ties go to the earlier regex.
   pub fn find_next_match(&self, s: OnigStr, position: usize, options: c_uint) -> Option<ScannerMatch> {
+    if s.ascii && options == 0 {
+      if let Some(result) = self.find_combined(s, position) {
+        #[cfg(feature = "verify")]
+        {
+          let plain = self.find_plain(s, position, options);
+          let key = |m: &Option<ScannerMatch>| m.as_ref().map(|m| (m.index, m.captures.clone()));
+          if key(&plain) != key(&result) {
+            panic!(
+              "combined {:?} != plain {:?} at {position} of {:?}\n{}",
+              key(&result),
+              key(&plain),
+              String::from_utf8_lossy(s.bytes),
+              self
+                .regexes
+                .iter()
+                .map(|r| String::from_utf8_lossy(&r.pattern).into_owned())
+                .collect::<Vec<_>>()
+                .join("\n")
+            );
+          }
+        }
+        return result;
+      }
+    }
+    self.find_plain(s, position, options)
+  }
+
+  fn find_plain(&self, s: OnigStr, position: usize, options: c_uint) -> Option<ScannerMatch> {
+    #[cfg(feature = "profile")]
+    profile::count("per-regex scan");
     let mut best: Option<(usize, u32)> = None;
     for (i, regex) in self.regexes.iter().enumerate() {
       if !regex.search(s, position, options) {
@@ -474,6 +669,23 @@ pub mod profile {
       e.0 += 1;
       e.1 += elapsed;
     });
+  }
+
+  thread_local! {
+    static COUNTS: RefCell<FxHashMap<&'static str, u64>> = RefCell::default();
+  }
+
+  pub fn count(what: &'static str) {
+    COUNTS.with(|c| *c.borrow_mut().entry(what).or_default() += 1);
+  }
+
+  /// Event counts, see `count`
+  pub fn take_counts() -> Vec<(&'static str, u64)> {
+    COUNTS.with(|c| {
+      let mut v: Vec<_> = c.borrow_mut().drain().collect();
+      v.sort();
+      v
+    })
   }
 
   /// `(pattern, searches, total time)`, slowest first

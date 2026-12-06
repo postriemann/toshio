@@ -35,6 +35,10 @@ enum Node {
   Alt(Vec<Node>),
   Repeat(Box<Node>, u32, Option<u32>),
   LookAhead(Box<Node>),
+  /// A positive look-behind; dropped unless it leads the pattern
+  LookBehind(Box<Node>),
+  /// An assertion with the same meaning on ASCII text, in regex-syntax
+  Assert(&'static str),
 }
 
 /// Counted repetitions larger than this are widened, to keep automata small
@@ -278,9 +282,13 @@ impl Parser<'_> {
         self.i += 1;
         Ok(Node::Any)
       }
-      b'^' | b'$' => {
+      b'^' => {
         self.i += 1;
-        Ok(Node::Empty)
+        Ok(Node::Assert(r"(?m:^)"))
+      }
+      b'$' => {
+        self.i += 1;
+        Ok(Node::Assert(r"(?m:$)"))
       }
       b'*' | b'+' | b'?' => Err(Unsupported),
       _ if c.is_ascii() => {
@@ -307,7 +315,13 @@ impl Parser<'_> {
       b'S' => Node::Class(set_of(|b| !space(b))),
       b'h' => Node::Class(set_of(|b| b.is_ascii_hexdigit())),
       b'H' => Node::Class(set_of(|b| !b.is_ascii_hexdigit())),
-      b'b' | b'B' | b'A' | b'z' | b'Z' | b'G' | b'K' | b'y' | b'Y' => Node::Empty,
+      // Word boundaries agree with Oniguruma's Unicode ones between ASCII characters
+      b'b' => Node::Assert(r"\b"),
+      b'B' => Node::Assert(r"\B"),
+      b'A' => Node::Assert(r"\A"),
+      b'z' => Node::Assert(r"\z"),
+      b'Z' => Node::Assert(r"(?m:$)"),
+      b'G' | b'K' | b'y' | b'Y' => Node::Empty,
       b'n' => Node::Byte(b'\n'),
       b't' => Node::Byte(b'\t'),
       b'r' => Node::Byte(b'\r'),
@@ -402,7 +416,11 @@ impl Parser<'_> {
           self.alternation(ignore_case)?;
           Node::Empty
         }
-        b'<' if matches!(self.peek_at(1), Some(b'=' | b'!')) => {
+        b'<' if self.peek_at(1) == Some(b'=') => {
+          self.i += 2;
+          Node::LookBehind(Box::new(self.alternation(ignore_case)?))
+        }
+        b'<' if self.peek_at(1) == Some(b'!') => {
           self.i += 2;
           self.alternation(ignore_case)?;
           Node::Empty
@@ -683,6 +701,7 @@ fn emit(node: &Node, at_end: bool, out: &mut String) {
   match node {
     Node::Never => out.push_str(r"[^\x00-\xFF]"),
     Node::Empty => {}
+    Node::Byte(b) if b.is_ascii_alphanumeric() => out.push(*b as char),
     Node::Byte(b) => {
       let _ = write!(out, r"\x{b:02X}");
     }
@@ -691,6 +710,13 @@ fn emit(node: &Node, at_end: bool, out: &mut String) {
         out.push_str(r"[^\x00-\xFF]");
         return;
       }
+      let byte = |b: usize, out: &mut String| {
+        if (b as u8).is_ascii_alphanumeric() {
+          out.push(b as u8 as char);
+        } else {
+          let _ = write!(out, r"\x{b:02X}");
+        }
+      };
       out.push('[');
       let mut b = 0;
       while b < 128 {
@@ -699,9 +725,10 @@ fn emit(node: &Node, at_end: bool, out: &mut String) {
           while b + 1 < 128 && set[b + 1] {
             b += 1;
           }
-          let _ = write!(out, r"\x{start:02X}");
+          byte(start, out);
           if b > start {
-            let _ = write!(out, r"-\x{b:02X}");
+            out.push('-');
+            byte(b, out);
           }
         }
         b += 1;
@@ -710,10 +737,14 @@ fn emit(node: &Node, at_end: bool, out: &mut String) {
     }
     Node::Any => out.push_str(r"(?s:.)"),
     Node::AnyString => out.push_str(r"(?s:.*)"),
+    Node::Assert(a) => out.push_str(a),
+    Node::LookBehind(_) => {}
     Node::Concat(items) => {
-      // Only the last item (ignoring assertions, which are dropped) can extend into a look-ahead
+      // Only the last item (ignoring dropped look-behinds) can extend into a look-ahead
       let designated = if at_end {
-        items.iter().rposition(|n| !matches!(n, Node::Empty))
+        items
+          .iter()
+          .rposition(|n| !matches!(n, Node::Empty | Node::LookBehind(_)))
       } else {
         None
       };
@@ -754,17 +785,66 @@ fn emit(node: &Node, at_end: bool, out: &mut String) {
   }
 }
 
-/// The superset of `pattern`, as a regex-automata pattern for bytes; `None` when the
-/// pattern uses something this module doesn't handle
-pub fn superset(pattern: &[u8]) -> Option<String> {
+/// Longest text `node` can match, if bounded
+fn max_len(node: &Node) -> Option<usize> {
+  match node {
+    Node::Never | Node::Empty | Node::Assert(_) | Node::LookAhead(_) | Node::LookBehind(_) => Some(0),
+    Node::Byte(_) | Node::Class(_) | Node::Any => Some(1),
+    Node::AnyString => None,
+    Node::Concat(items) => items.iter().try_fold(0, |n, i| Some(n + max_len(i)?)),
+    Node::Alt(branches) => branches.iter().try_fold(0, |n, b| Some(n.max(max_len(b)?))),
+    Node::Repeat(inner, _, max) => Some(max_len(inner)? * (*max)? as usize),
+  }
+}
+
+/// Look-behinds longer than this aren't made part of the match
+const MAX_LOOK_BEHIND: usize = 64;
+
+/// A superset of a pattern, for regex-automata matching bytes
+pub struct Superset {
+  pub pattern: String,
+  /// The pattern starts with this many bytes of what precedes the original match: search
+  /// from that much before the position, and nothing matches before where it matches
+  pub look_behind: usize,
+}
+
+/// The superset of `pattern`; `None` when the pattern uses something this module doesn't handle.
+/// With `consume_look_behind`, a leading look-behind can become part of the match.
+pub fn superset(pattern: &[u8], consume_look_behind: bool) -> Option<Superset> {
   let mut parser = Parser { p: pattern, i: 0 };
-  let node = parser.alternation(false).ok()?;
+  let mut node = parser.alternation(false).ok()?;
   if parser.i != pattern.len() {
     return None;
   }
+  // A look-behind among the leading assertions becomes the start of the match
+  let mut look_behind = 0;
+  if let (true, Node::Concat(items)) = (consume_look_behind, &mut node) {
+    let leading = items
+      .iter()
+      .take_while(|n| {
+        matches!(
+          n,
+          Node::Empty | Node::Assert(_) | Node::LookAhead(_) | Node::LookBehind(_)
+        )
+      })
+      .count();
+    let found = items[..leading].iter().position(|n| match n {
+      Node::LookBehind(inner) => max_len(inner).is_some_and(|l| l <= MAX_LOOK_BEHIND),
+      _ => false,
+    });
+    if let Some(j) = found {
+      if let Node::LookBehind(inner) = items.remove(j) {
+        look_behind = max_len(&inner).unwrap();
+        items.insert(0, *inner);
+      }
+    }
+  }
   let mut out = String::from("(?s-u)");
   emit(&node, true, &mut out);
-  Some(out)
+  Some(Superset {
+    pattern: out,
+    look_behind,
+  })
 }
 
 #[cfg(test)]
@@ -772,44 +852,58 @@ mod tests {
   use super::*;
 
   fn s(p: &str) -> String {
-    superset(p.as_bytes()).unwrap().trim_start_matches("(?s-u)").to_string()
+    let s = superset(p.as_bytes(), true).unwrap();
+    let pattern = s.pattern.trim_start_matches("(?s-u)").to_string();
+    if s.look_behind > 0 {
+      format!("{pattern} <{}", s.look_behind)
+    } else {
+      pattern
+    }
   }
 
   #[test]
   fn translates() {
     let cases = [
-      (r"ab", r"\x61\x62"),
-      (r"(?i)a", r"[\x41\x61]"),
+      (r"ab", r"ab"),
+      (r"(?i)a", r"[Aa]"),
       (r"\s*(/)", r"(?:[\x09-\x0D\x20]){0,}\x2F"),
-      (r"(?<=x)y(?!z)", r"\x79"),
+      (r"(?<=x)y(?!z)", r"xy <1"),
+      (r"a(?<=x)y", r"ay"),
+      (
+        r"(?<!a)(?<=^|[;{]\s)\bx$",
+        r"(?:(?m:^)|[\x3B\x7B][\x09-\x0D\x20])\bx(?m:$) <2",
+      ),
+      (r"(?<=a+)x", r"x"),
       (
         r"\w+(?=\s*=)",
-        r"(?:[\x30-\x39\x41-\x5A\x5F\x61-\x7A]){1,}(?:(?:[\x09-\x0D\x20]){0,}\x3D)",
+        r"(?:[0-9A-Z\x5Fa-z]){1,}(?:(?:[\x09-\x0D\x20]){0,}\x3D)",
       ),
-      (r"a(?=b)c", r"\x61\x63"),
-      (r"(a(?=b))c", r"\x61\x63"),
-      (r"a(?=b)(?=c)", r"\x61(?:\x63)"),
-      (r"a(?=b)\b", r"\x61(?:\x62)"),
-      (r"(\w)\1", r"[\x30-\x39\x41-\x5A\x5F\x61-\x7A](?s:.*)"),
+      (r"a(?=b)c", r"ac"),
+      (r"(a(?=b))c", r"ac"),
+      (r"a(?=b)(?=c)", r"a(?:c)"),
+      (r"a(?=b)\b", r"a\b"),
+      (r"a(?=b)\G", r"a(?:b)"),
+      (r"(\w)\1", r"[0-9A-Z\x5Fa-z](?s:.*)"),
       (r"[^a-z]", r"[\x00-\x60\x7B-\x7F]"),
       (r"(?i)[^a-z]", r"[\x00-\x40\x5B-\x60\x7B-\x7F]"),
       (r"[^\p{L}]", r"[\x00-\x7F]"),
-      (r"[a-z&&[^aeiou]]", r"[\x62-\x64\x66-\x68\x6A-\x6E\x70-\x74\x76-\x7A]"),
-      (r"[[:alpha:]$_]", r"[\x24\x41-\x5A\x5F\x61-\x7A]"),
-      (r"x{2,300}", r"(?:\x78){2,}"),
-      (r"x{1,0}", r"(?:\x78){0,1}"),
+      (r"[a-z&&[^aeiou]]", r"[b-df-hj-np-tv-z]"),
+      (r"[[:alpha:]$_]", r"[\x24A-Z\x5Fa-z]"),
+      (r"x{2,300}", r"(?:x){2,}"),
+      (r"x{1,0}", r"(?:x){0,1}"),
       (r"é", r"[^\x00-\xFF]"),
       (r"(?i)é", r"(?s:.*)"),
       // Oniguruma nests everything after `(?i)` under it, later branches included
-      (r"a(?i)b|c", r"\x61(?:[\x42\x62]|[\x43\x63])"),
-      (r"(?:a(?=x)|b)?", r"(?:(?:\x61(?:\x78)|\x62)){0,1}"),
-      (r"\x41\u0042\101", r"\x41\x42(?s:.*)"),
+      (r"a(?i)b|c", r"a(?:[Bb]|[Cc])"),
+      (r"(?:a(?=x)|b)?", r"(?:(?:a(?:x)|b)){0,1}"),
+      (r"\x41\u0042\101", r"AB(?s:.*)"),
     ];
     for (pattern, expected) in cases {
       assert_eq!(s(pattern), expected, "{pattern}");
     }
-    assert!(superset(br"(?x) a").is_none());
-    assert!(superset(br"(*FAIL)").is_none());
+    assert!(superset(br"(?x) a", true).is_none());
+    assert!(superset(br"(*FAIL)", true).is_none());
+    assert_eq!(superset(br"(?<=x)y", false).unwrap().pattern, r"(?s-u)y");
   }
 
   #[test]
@@ -819,7 +913,7 @@ mod tests {
       r"(?i)(?<![-\w])(?:accent-color|all)(?![-\w])",
       r"[^\x00-\x{10FFFF}]",
     ] {
-      let pattern = superset(p.as_bytes()).unwrap();
+      let pattern = superset(p.as_bytes(), true).unwrap().pattern;
       let re = regex_automata::meta::Regex::builder()
         .syntax(regex_automata::util::syntax::Config::new().unicode(false).utf8(false))
         .build(&pattern);

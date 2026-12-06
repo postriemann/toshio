@@ -5,6 +5,8 @@ import { it } from 'vitest'
 // @ts-ignore - ignore type error
 import { highlight as highlightA } from './dist/index-lite.min.mjs'
 // @ts-ignore - ignore type error
+import { highlight as highlightC } from './dist/index-native.min.mjs'
+// @ts-ignore - ignore type error
 import { highlight as highlightB } from './dist/index-wasm.min.mjs'
 
 const code = `
@@ -30,6 +32,9 @@ it('bundle', async ({ bench: b }) => {
     }),
     b('wasm', async () => {
       await highlightB(code)
+    }),
+    b('native', async () => {
+      await highlightC(code)
     }),
   )
 })
