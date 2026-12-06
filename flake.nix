@@ -19,7 +19,7 @@
             nodejs_24
             pnpm
             git
-          ] ++ lib.optionals stdenv.isDarwin [ libiconv ];
+          ] ++ lib.optionals stdenv.hostPlatform.isDarwin [ libiconv ];
         };
       });
     };

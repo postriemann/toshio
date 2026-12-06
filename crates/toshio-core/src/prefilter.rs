@@ -54,14 +54,52 @@ impl Required {
   }
 }
 
+/// A set of bytes, as a bitmap: patterns can have thousands of literal bytes
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct ByteSet([u64; 4]);
+
+impl ByteSet {
+  fn insert(&mut self, b: u8) {
+    self.0[(b >> 6) as usize] |= 1 << (b & 63);
+  }
+
+  fn contains(&self, b: u8) -> bool {
+    self.0[(b >> 6) as usize] >> (b & 63) & 1 != 0
+  }
+
+  fn len(&self) -> usize {
+    self.0.iter().map(|w| w.count_ones() as usize).sum()
+  }
+
+  fn union(self, other: ByteSet) -> ByteSet {
+    ByteSet(std::array::from_fn(|i| self.0[i] | other.0[i]))
+  }
+
+  fn intersection(self, other: ByteSet) -> ByteSet {
+    ByteSet(std::array::from_fn(|i| self.0[i] & other.0[i]))
+  }
+}
+
+/// Bytes common in code: letters, digits and spaces
+const COMMON: ByteSet = {
+  let mut set = [0u64; 4];
+  let mut b = 0;
+  while b < 128 {
+    if (b as u8).is_ascii_alphanumeric() || b == b' ' as usize {
+      set[b >> 6] |= 1 << (b & 63);
+    }
+    b += 1;
+  }
+  ByteSet(set)
+};
+
 /// Requirement of a part of a pattern
-#[derive(Clone)]
-#[allow(clippy::large_enum_variant)] // Short-lived, while analyzing a pattern
+#[derive(Clone, Copy)]
 enum Req {
   /// Nothing known (or nothing required)
   Any,
   /// Some byte of the set; `ascii_only` as in `Required`
-  Set([bool; 256], bool),
+  Set(ByteSet, bool),
 }
 
 /// Sets larger than this aren't worth checking
@@ -69,13 +107,13 @@ const MAX_SET: usize = 16;
 
 impl Req {
   fn byte(b: u8, ignore_case: bool) -> Req {
-    let mut set = [false; 256];
+    let mut set = ByteSet::default();
     if ignore_case && b.is_ascii_alphabetic() {
-      set[b.to_ascii_lowercase() as usize] = true;
-      set[b.to_ascii_uppercase() as usize] = true;
+      set.insert(b.to_ascii_lowercase());
+      set.insert(b.to_ascii_uppercase());
       Req::Set(set, true)
     } else {
-      set[b as usize] = true;
+      set.insert(b);
       Req::Set(set, false)
     }
   }
@@ -83,18 +121,15 @@ impl Req {
   fn size(&self) -> usize {
     match self {
       Req::Any => usize::MAX,
-      Req::Set(s, _) => s.iter().filter(|&&b| b).count(),
+      Req::Set(s, _) => s.len(),
     }
   }
 
   /// Every alternative requires its own set: a match requires their union
   fn union(self, other: Req) -> Req {
     match (self, other) {
-      (Req::Set(mut a, x), Req::Set(b, y)) => {
-        for i in 0..256 {
-          a[i] |= b[i];
-        }
-        let r = Req::Set(a, x || y);
+      (Req::Set(a, x), Req::Set(b, y)) => {
+        let r = Req::Set(a.union(b), x || y);
         if r.size() > MAX_SET {
           Req::Any
         } else {
@@ -110,13 +145,8 @@ impl Req {
     let score = |r: &Req| match r {
       Req::Any => usize::MAX,
       Req::Set(s, ascii_only) => {
-        // Prefer few bytes, then bytes that are rare in code: not letters, digits or spaces
-        let common = s
-          .iter()
-          .enumerate()
-          .filter(|(i, &b)| b && ((*i as u8).is_ascii_alphanumeric() || *i as u8 == b' '))
-          .count();
-        r.size() * 4 + common * 2 + *ascii_only as usize
+        // Prefer few bytes, then bytes that are rare in code
+        r.size() * 4 + s.intersection(COMMON).len() * 2 + *ascii_only as usize
       }
     };
     if score(&other) < score(&self) {
@@ -339,8 +369,8 @@ impl Parser<'_> {
     if ignore_case || len == 1 {
       Req::Any
     } else {
-      let mut set = [false; 256];
-      set[c as usize] = true;
+      let mut set = ByteSet::default();
+      set.insert(c);
       Req::Set(set, false)
     }
   }
@@ -417,7 +447,7 @@ impl Parser<'_> {
   /// A character class of a few ASCII characters, otherwise nothing required
   fn class(&mut self, ignore_case: bool) -> R<Req> {
     self.i += 1;
-    let mut set = [false; 256];
+    let mut set = ByteSet::default();
     let mut ascii_only = false;
     let mut simple = true;
     if self.peek() == Some(b'^') {
@@ -455,12 +485,12 @@ impl Parser<'_> {
           let next = self.peek_at(1).ok_or(Unsupported)?;
           self.i += 2;
           if next.is_ascii_punctuation() {
-            set[next as usize] = true;
+            set.insert(next);
             prev = Some(next);
           } else {
             match next {
-              b'n' => set[b'\n' as usize] = true,
-              b't' => set[b'\t' as usize] = true,
+              b'n' => set.insert(b'\n'),
+              b't' => set.insert(b'\t'),
               _ => simple = false,
             }
             prev = None;
@@ -481,14 +511,14 @@ impl Parser<'_> {
             self.i += 1;
           } else {
             for b in low..=high {
-              set[b as usize] = true;
+              set.insert(b);
             }
             self.i += 2;
           }
           prev = None;
         }
         _ if c.is_ascii() => {
-          set[c as usize] = true;
+          set.insert(c);
           prev = Some(c);
           self.i += 1;
         }
@@ -509,9 +539,9 @@ impl Parser<'_> {
     if ignore_case {
       for b in b'A'..=b'Z' {
         let l = b.to_ascii_lowercase();
-        if set[b as usize] || set[l as usize] {
-          set[b as usize] = true;
-          set[l as usize] = true;
+        if set.contains(b) || set.contains(l) {
+          set.insert(b);
+          set.insert(l);
           ascii_only = true;
         }
       }
@@ -543,7 +573,7 @@ pub fn required_bytes(pattern: &[u8]) -> Option<Required> {
   match req {
     Req::Any => None,
     Req::Set(set, ascii_only) => Some(Required {
-      bytes: (0..=255u8).filter(|&b| set[b as usize]).collect(),
+      bytes: (0..=255u8).filter(|&b| set.contains(b)).collect(),
       ascii_only,
     }),
   }

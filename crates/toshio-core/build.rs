@@ -52,6 +52,9 @@ fn main() {
   cc::Build::new()
     .include(&out)
     .include(&src)
+    // Oniguruma declares function pointers as `int (*)()`, which C23 (GCC 15's default)
+    // reads as taking no arguments
+    .std("gnu17")
     .warnings(false)
     .files(SOURCES.iter().map(|f| src.join(f)))
     .compile("onig");
