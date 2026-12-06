@@ -62,8 +62,9 @@ than JavaScript. On common languages (`bench/engines/popular.bench.ts`):
 | JSON       |     0.13 ms |    0.094 ms | **0.034 ms** |           3.8× |
 | Shell      |     0.30 ms |     0.17 ms | **0.047 ms** |           6.3× |
 
-The plain-text case doesn't tokenize; its time is spent building the HAST in JavaScript,
-which is the same code in both.
+The plain-text case doesn't tokenize: its time is spent applying decorations to the HAST in
+JavaScript, the same code for every engine. That code allocates less than Shiki's (31 ms
+instead of 40 ms with the built packages); in the bench, with three runs, it is within noise.
 
 ## How it works
 
@@ -142,6 +143,8 @@ cargo run --release -p toshio-core --features profile --example profile -- types
 cargo run --release -p toshio-core --example check_superset
 # Combined automata against plain scanning on every search
 cargo run --release -p toshio-core --features verify --example profile -- typescript 3
+# Time to build the superset automata of a grammar
+cargo run --release -p toshio-core --example build_cost -- css
 ```
 
 ## License
