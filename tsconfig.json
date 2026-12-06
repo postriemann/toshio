@@ -23,6 +23,7 @@
       "@shikijs/engine-javascript": ["./packages/engine-javascript/src/index.ts"],
       "@shikijs/engine-oniguruma/wasm-inline": ["./packages/engine-oniguruma/src/wasm-inline.ts"],
       "@shikijs/engine-oniguruma": ["./packages/engine-oniguruma/src/index.ts"],
+      "@shikijs/engine-native": ["./packages/engine-native/src/index.ts"],
       "@shikijs/stream/vue": ["./packages/stream/src/vue/index.ts"],
       "@shikijs/stream/react": ["./packages/stream/src/react/index.ts"],
       "@shikijs/stream/solid": ["./packages/stream/src/solid/index.ts"],

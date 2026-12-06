@@ -3,7 +3,7 @@ import type {} from 'hast'
 import type { BundledLanguage } from './langs-bundle-full'
 import type { BundledTheme } from './themes'
 import { createBundledHighlighter, createSingletonShorthands, guessEmbeddedLanguages } from '@shikijs/core'
-import { createOnigurumaEngine } from './engine-oniguruma'
+import { createDefaultEngine } from './engine-default'
 import { bundledLanguages } from './langs-bundle-full'
 import { bundledThemes } from './themes'
 
@@ -29,7 +29,7 @@ export const createHighlighter = /* @__PURE__ */ createBundledHighlighter<
 >({
   langs: bundledLanguages,
   themes: bundledThemes,
-  engine: () => createOnigurumaEngine(import('shiki/wasm')),
+  engine: () => createDefaultEngine(),
 })
 
 export const {

@@ -11,6 +11,13 @@ export interface RegexEngineString extends OnigString {}
 export interface RegexEngine {
   createScanner: (patterns: (string | RegExp)[]) => PatternScanner
   createString: (s: string) => RegexEngineString
+  /**
+   * Create a registry that compiles and tokenizes grammars itself, in place of
+   * vscode-textmate's. Grammars from it are then not scanned with `createScanner`.
+   *
+   * @internal
+   */
+  createSyncRegistry?: () => unknown
 }
 
 export interface WebAssemblyInstantiator {

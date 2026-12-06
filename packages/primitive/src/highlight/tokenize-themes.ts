@@ -8,6 +8,7 @@ import type { FontStyle, IToken, StateStack, StateStackImpl } from '@shikijs/vsc
 import { EncodedTokenMetadata, INITIAL } from '@shikijs/vscode-textmate'
 import { getGrammarStack, GrammarState } from '../textmate/grammar-state'
 import { applyColorReplacements, isNoneTheme, isPlainLang, resolveColorReplacements, splitLines } from '../utils'
+import { isNativeGrammar, tokenizeNative } from './tokenize-native'
 
 /**
  * The parts of vscode-textmate's `Grammar` we need. They exist on every grammar at runtime,
@@ -67,7 +68,41 @@ export function tokenizeWithThemes(
 
   // Same order as `codeToTokensBase`, so the same error is thrown first
   const firstTheme = primitive.setTheme(themes[0]).theme
-  const grammar = primitive.getLanguage(options.lang || 'text') as unknown as GrammarInternals
+  const nativeGrammar = primitive.getLanguage(options.lang || 'text')
+  if (isNativeGrammar(nativeGrammar)) {
+    const resolved = themes.map(t => primitive.getTheme(t))
+    if (options.grammarState) {
+      // Let the per-theme path throw its usual errors
+      if (options.grammarState.lang !== nativeGrammar.name || !resolved.every(t => options.grammarState!.themes.includes(t.name)))
+        return
+    }
+    const {
+      tokenizeMaxLineLength = 0,
+      tokenizeTimeLimit = 500,
+    } = options
+    // Native states don't depend on the theme; any theme's will do
+    const initialStack = options.grammarState
+      ? getGrammarStack(options.grammarState, firstTheme.name) ?? INITIAL
+      : options.grammarContextCode != null
+        ? nativeGrammar.stateAfter(options.grammarContextCode, INITIAL, tokenizeMaxLineLength, tokenizeTimeLimit)
+        : INITIAL
+    // Line by line, the first theme's attributes come from the active theme
+    primitive.setTheme(themes[0])
+    const result = tokenizeNative(
+      nativeGrammar,
+      code,
+      resolved,
+      resolved.map(t => resolveColorReplacements(t, options)),
+      initialStack,
+      options,
+    )
+    return resolved.map((theme, i) => ({
+      tokens: result.tokens[i],
+      state: new GrammarState(result.stack, nativeGrammar.name, theme.name),
+    }))
+  }
+
+  const grammar = nativeGrammar as unknown as GrammarInternals
   // Token type overrides are not set by Shiki; keep the per-theme path if a grammar has them.
   if (grammar._tokenTypeMatchers.length > 0)
     return
@@ -87,7 +122,9 @@ export function tokenizeWithThemes(
   const roots = new Map<string, ScopeNode>()
   let nodeCount = 0
   const childOf = (parent: ScopeNode | null, scopeName: string): ScopeNode => {
-    const siblings = parent ? (parent.children ??= new Map()) : roots
+    const siblings = parent
+      ? (parent.children ??= new Map())
+      : roots
     let node = siblings.get(scopeName)
     if (!node) {
       node = { parent, scopeName, attributes: [] }
@@ -183,7 +220,9 @@ export function tokenizeWithThemes(
           basic.languageId,
           basic.tokenType,
           null,
-          style ? style.fontStyle : -1,
+          style
+            ? style.fontStyle
+            : -1,
           style ? style.foregroundId : 0,
           style ? style.backgroundId : 0,
         )
@@ -199,7 +238,14 @@ export function tokenizeWithThemes(
       if (!lineTokens) {
         final.push(line === ''
           ? []
-          : [{ content: line, offset: lineOffset, color: '', fontStyle: 0 }])
+          : [
+              {
+                content: line,
+                offset: lineOffset,
+                color: '',
+                fontStyle: 0,
+              },
+            ])
         continue
       }
 

@@ -1,0 +1,41 @@
+{
+  "name": "@shikijs/engine-native",
+  "type": "module",
+  "version": "4.6.0",
+  "description": "Engine for Shiki with a native Rust tokenizer and Oniguruma",
+  "license": "MIT",
+  "keywords": [
+    "shiki",
+    "shiki-engine",
+    "oniguruma",
+    "rust"
+  ],
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "browser": "./dist/browser.mjs",
+      "default": "./dist/index.mjs"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.mjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.mts",
+  "files": [
+    "dist",
+    "native"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build-native.mjs && tsdown",
+    "build:native": "node scripts/build-native.mjs",
+    "dev": "tsdown --watch",
+    "prepublishOnly": "nr build"
+  },
+  "dependencies": {
+    "@shikijs/types": "workspace:*",
+    "@shikijs/vscode-textmate": "catalog:prod"
+  }
+}

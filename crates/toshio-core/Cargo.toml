@@ -1,0 +1,16 @@
+[package]
+name = "toshio-core"
+description = "TextMate tokenizer and Shiki highlighting core, with native Oniguruma"
+
+version.workspace = true
+
+edition.workspace = true
+
+license.workspace = true
+
+[dependencies]
+rustc-hash = "2"
+serde_json = { version = "1", features = [ "preserve_order" ] }
+
+[build-dependencies]
+cc = "1"

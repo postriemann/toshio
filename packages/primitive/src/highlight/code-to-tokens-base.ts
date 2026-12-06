@@ -20,6 +20,7 @@ import { ShikiError } from '@shikijs/types'
 import { EncodedTokenMetadata, INITIAL } from '@shikijs/vscode-textmate'
 import { getGrammarStack, getLastGrammarStateFromMap, GrammarState as GrammarStateImpl, setLastGrammarStateToMap } from '../textmate/grammar-state'
 import { applyColorReplacements, isNoneTheme, isPlainLang, resolveColorReplacements, splitLines } from '../utils'
+import { hasOwnLineTokenizers, isNativeGrammar, tokenizeNative } from './tokenize-native'
 
 const RE_COMMA = /,/
 const RE_SPACE = / /
@@ -139,6 +140,19 @@ function _tokenizeWithTheme(
     tokenizeTimeLimit = 500,
     includeExplanation = false,
   } = options
+
+  if (isNativeGrammar(grammar) && !hasOwnLineTokenizers(grammar) && (!includeExplanation || includeExplanation === 'tokenType')) {
+    const initialStack = options.grammarState
+      ? getGrammarStack(options.grammarState, theme.name) ?? INITIAL
+      : options.grammarContextCode != null
+        ? grammar.stateAfter(options.grammarContextCode, INITIAL, tokenizeMaxLineLength, tokenizeTimeLimit)
+        : INITIAL
+    const result = tokenizeNative(grammar, code, [theme], [colorReplacements], initialStack, options)
+    return {
+      tokens: result.tokens[0],
+      stateStack: result.stack,
+    }
+  }
 
   const lines = splitLines(code)
 

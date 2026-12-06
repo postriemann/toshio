@@ -1,0 +1,6 @@
+.:
+  createNativeEngine: function
+  isNativeEngineAvailable: function
+  LONG_LINE: number
+  NativeGrammar: function
+  NativeSyncRegistry: function

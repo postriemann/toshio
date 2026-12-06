@@ -11,7 +11,16 @@ import { Registry as TextMateRegistry, Theme as TextMateTheme } from '@shikijs/v
 import { resolveLangAlias } from '../utils/alias'
 import { normalizeTheme } from './normalize-theme'
 
+/**
+ * The parts of a native engine's registry (see `RegexEngine.createSyncRegistry`) used here.
+ */
+interface NativeSyncRegistry {
+  setRawTheme: (theme: IRawTheme) => void
+  setNextConfiguration: (configuration: IGrammarConfiguration | undefined) => void
+}
+
 export class Registry extends TextMateRegistry {
+  private _native: NativeSyncRegistry | undefined
   private _resolvedThemes: Map<string, ThemeRegistrationResolved> = new Map()
   private _resolvedGrammars: Map<string, Grammar> = new Map()
   private _langMap: Map<string, LanguageRegistration> = new Map()
@@ -28,6 +37,13 @@ export class Registry extends TextMateRegistry {
     private _alias: Record<string, string> = {},
   ) {
     super(_resolver)
+
+    const native = _resolver.engine.createSyncRegistry?.() as NativeSyncRegistry | undefined
+    if (native) {
+      // Grammars get compiled and tokenized by the engine; vscode-textmate still resolves which to load
+      (this as { _syncRegistry: unknown })._syncRegistry = native
+      this._native = native
+    }
 
     this._themes.map(t => this.loadTheme(t))
     this.loadLanguages(this._langs)
@@ -65,6 +81,11 @@ export class Registry extends TextMateRegistry {
   // The parent class also accepts `colorMap` as the second parameter, but since we don't use that,
   // we omit here so it's easier to cache the themes.
   public override setTheme(theme: IRawTheme): void {
+    if (this._native) {
+      this._native.setRawTheme(theme)
+      return
+    }
+
     let textmateTheme = this._textmateThemeCache.get(theme)
     if (!textmateTheme) {
       textmateTheme = TextMateTheme.createFromRawTheme(theme)
@@ -98,7 +119,9 @@ export class Registry extends TextMateRegistry {
     }
 
     this._syncRegistry._rawGrammars.set(lang.scopeName, lang)
+    this._native?.setNextConfiguration(grammarConfig)
     const g = this.loadGrammarWithConfiguration(lang.scopeName, 1, grammarConfig) as Grammar
+    this._native?.setNextConfiguration(undefined)
     g.name = lang.name
     this._resolvedGrammars.set(lang.name, g)
     if (lang.aliases) {

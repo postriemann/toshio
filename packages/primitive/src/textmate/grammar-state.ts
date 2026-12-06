@@ -104,6 +104,10 @@ export class GrammarState implements GrammarStateInterface {
 }
 
 function getScopes(stack: StateStackImpl): string[] {
+  // Native states know their own scopes
+  if (typeof (stack as { getScopes?: unknown }).getScopes === 'function')
+    return (stack as unknown as { getScopes: () => string[] }).getScopes()
+
   const scopes: string[] = []
   const visited = new Set<StateStackImpl>()
 

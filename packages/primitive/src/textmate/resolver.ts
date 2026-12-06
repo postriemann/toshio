@@ -8,7 +8,7 @@ export class Resolver implements RegistryOptions {
 
   private readonly _onigLib: IOnigLib
 
-  constructor(engine: RegexEngine, langs: LanguageRegistration[]) {
+  constructor(public readonly engine: RegexEngine, langs: LanguageRegistration[]) {
     this._onigLib = {
       createOnigScanner: patterns => engine.createScanner(patterns),
       createOnigString: s => engine.createString(s),
